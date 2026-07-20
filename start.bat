@@ -1,0 +1,58 @@
+@echo off
+setlocal enabledelayedexpansion
+
+echo ===================================================
+echo Starting Simple RAG System
+echo ===================================================
+
+:: 1. Verify/Start PostgreSQL Service
+echo Checking PostgreSQL status...
+sc query "postgresql-x64-18" | findstr "RUNNING" >nul
+if %errorlevel% neq 0 (
+    echo PostgreSQL service is not running. Attempting to start...
+    net start "postgresql-x64-18" >nul 2>&1
+    if !errorlevel! neq 0 (
+        echo [ERROR] Failed to start PostgreSQL service. Please run this script as Administrator, or start the service manually.
+        exit /b 1
+    )
+    echo PostgreSQL service started successfully.
+) else (
+    echo PostgreSQL service is already running.
+)
+
+:: 2. Verify LM Studio Local Server
+echo Checking LM Studio server...
+curl -s -o null -w "%%{http_code}" http://localhost:1234/v1/models > temp_http_code.txt
+set /p HTTP_CODE=<temp_http_code.txt
+del temp_http_code.txt
+
+if "%HTTP_CODE%" neq "200" (
+    echo LM Studio server is not responding on http://localhost:1234/v1
+    echo Attempting to start LM Studio local server via CLI...
+    
+    where lms >nul 2>&1
+    if %errorlevel% eq 0 (
+        :: Start lms server in background and get PID
+        powershell -Command "$p = Start-Process lms -ArgumentList 'server start' -PassThru -NoNewWindow; $p.Id | Out-File -Encoding ascii .rag_pids"
+        echo LM Studio server started. Waiting 5 seconds for initialization...
+        timeout /t 5 >nul
+    ) else (
+        echo [ERROR] LM Studio CLI (lms) not found.
+        echo Please open LM Studio manually, enable the local server at http://localhost:1234, and load your embedding and chat models.
+        exit /b 1
+    )
+) else (
+    echo LM Studio server is running and reachable.
+)
+
+:: 3 & 4. Initialize Database and Schemas
+echo Setting up database and running idempotent schema setup...
+python db.py
+if %errorlevel% neq 0 (
+    echo [ERROR] Failed to initialize PostgreSQL database/schemas.
+    exit /b 1
+)
+
+echo Database schema is up to date.
+echo Startup completed successfully.
+exit /b 0

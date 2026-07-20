@@ -1,0 +1,8 @@
+Title: Antigravity AI Assistant
+
+The Antigravity AI coding assistant is designed by the Google DeepMind team. 
+It supports advanced agentic coding workflows. Antigravity can operate in planning mode or execution mode.
+When in planning mode, it researches, creates implementation plans, obtains user approval, and then executes.
+The conversation logs and transcripts are stored in JSONL format in the local filesystem.
+PostgreSQL with pgvector and LM Studio are used for the local knowledge base indexing and retrieval.
+The default database name is 'rag'.

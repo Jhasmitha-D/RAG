@@ -1,0 +1,86 @@
+# Simple RAG System with LM Studio and PostgreSQL
+
+A complete, lightweight Retrieval-Augmented Generation (RAG) system built in Python, using local LM Studio APIs and PostgreSQL with the `pgvector` extension.
+
+## Features
+- **Vector Storage**: Uses PostgreSQL + `pgvector` with HNSW indexing for highly efficient cosine similarity searches.
+- **Local AI Models**: Connects to LM Studio's OpenAI-compatible local server.
+- **Multi-format Support**: Ingests `.txt`, `.md`, and `.pdf` files.
+- **Intelligent Chunking**: Splitting mechanism that avoids splitting words mid-sentence.
+- **Startup & Shutdown Automation**: Automation scripts (`start` and `stop`) for services check, database creation, schema migrations, and clean background process lifecycle management.
+
+---
+
+## Prerequisites
+
+1. **Python 3.10+** installed.
+2. **PostgreSQL** installed locally.
+3. **pgvector extension** installed in PostgreSQL.
+   - *On Windows:* Clone the `pgvector` repo, open **x64 Native Tools Command Prompt for VS** as Administrator, set `PGROOT` environment variable to your PostgreSQL path, and run `nmake /F Makefile.win install`.
+4. **LM Studio** installed and running.
+   - Load an embedding model (e.g., `nomic-embed-text`) and a chat completion model (e.g., `meta-llama-3-8b-instruct`).
+   - Enable the Local Server at `http://localhost:1234`.
+
+---
+
+## Installation
+
+1. Clone or copy this repository to your workspace.
+2. Install the Python dependencies:
+   ```bash
+   pip install -r requirements.txt
+   ```
+
+---
+
+## Configuration
+
+Modify the configuration files to fit your environment:
+
+1. **`sources.py`**: Add the absolute or relative file paths to documents you want to ingest:
+   ```python
+   SOURCE_PATHS = [
+       "sample.txt",
+       "docs/manual.pdf",
+   ]
+   ```
+2. **`config.py`**: Configure database credentials, models, and chunk sizes:
+   ```python
+   DB_NAME = "rag"
+   DB_HOST = "localhost"
+   DB_PORT = "5432"
+   DB_USER = "postgres"
+   DB_PASSWORD = "your_postgres_password"
+   
+   LM_STUDIO_BASE_URL = "http://localhost:1234/v1"
+   CHAT_MODEL = "meta-llama-3-8b-instruct"          # Must match model loaded in LM Studio
+   EMBEDDING_MODEL = "nomic-ai/nomic-embed-text-v1.5-GGUF" # Must match embedding model loaded in LM Studio
+   EMBEDDING_DIM = 768                               # nomic-embed is 768
+   ```
+
+---
+
+## Usage
+
+### 1. Start Services and Initialize DB
+Run the startup script to check PostgreSQL and LM Studio services, create the `rag` database if missing, and initialize schemas:
+- **Windows:** `start.bat`
+- **Unix:** `./start.sh`
+
+### 2. Ingest Documents
+Process the source files, chunk them, fetch embeddings, and save them in PostgreSQL:
+```bash
+python ingest.py
+```
+*Note: Ingestion is idempotent. Re-running the script clears previous chunks of the same files before re-inserting.*
+
+### 3. Query the RAG System
+Ask questions based on your ingested documents:
+```bash
+python query.py "Your question here"
+```
+
+### 4. Stop Services
+Clean up background processes started by the startup script:
+- **Windows:** `stop.bat`
+- **Unix:** `./stop.sh`

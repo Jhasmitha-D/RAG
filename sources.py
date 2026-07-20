@@ -2,7 +2,7 @@
 # Supports .txt, .md, and .pdf files.
 
 SOURCE_PATHS = [
-    # Add absolute or relative file paths below, for example:
-    # "sample_doc.txt",
-    # "docs/manual.pdf",
+    "sample.txt",
+    "A Kingdom of Flesh and Fire_ A - Jennifer L. A.pdf",
+    "From Blood and Ash - Jennifer L. Armentrout.pdf",
 ]
