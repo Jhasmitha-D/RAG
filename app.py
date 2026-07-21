@@ -23,7 +23,7 @@ config.reload_config()
 # Ensure local sources directory exists
 os.makedirs("sources", exist_ok=True)
 
-# --- Database Helpers ---
+# --- Database & Session Helpers ---
 def get_ingested_files():
     """Retrieve distinct ingested document paths from PostgreSQL."""
     try:
@@ -33,6 +33,77 @@ def get_ingested_files():
                 return [row[0] for row in cur.fetchall()]
     except Exception:
         return []
+
+def get_all_sessions():
+    """Retrieve all unique session IDs from the PostgreSQL database."""
+    try:
+        with db.get_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT DISTINCT session_id FROM chat_sessions ORDER BY session_id;")
+                sessions = [row[0] for row in cur.fetchall()]
+                if not sessions:
+                    sessions = ["Chat 1"]
+                return sessions
+    except Exception:
+        return ["Chat 1"]
+
+def get_session_messages(session_id):
+    """Fetch history for a session ordered by turn index and creation date."""
+    try:
+        with db.get_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute("""
+                    SELECT role, content FROM chat_sessions 
+                    WHERE session_id = %s 
+                    ORDER BY turn_index ASC, created_at ASC;
+                """, (session_id,))
+                return [{"role": row[0], "content": row[1]} for row in cur.fetchall()]
+    except Exception:
+        return []
+
+def save_message_to_db(session_id, role, content):
+    """Save a message, enforcing the rolling window limit of 50 turns (100 messages)."""
+    try:
+        with db.get_connection() as conn:
+            with conn.cursor() as cur:
+                # 1. Count existing messages
+                cur.execute("SELECT COUNT(*) FROM chat_sessions WHERE session_id = %s;", (session_id,))
+                count = cur.fetchone()[0]
+                
+                # 2. If count >= 100 (50 turns), delete the oldest turn (2 messages)
+                # Keep system initialization messages
+                if count >= (config.MAX_TURNS_PER_CHAT * 2):
+                    cur.execute("""
+                        DELETE FROM chat_sessions 
+                        WHERE id IN (
+                            SELECT id FROM chat_sessions 
+                            WHERE session_id = %s AND role != 'system'
+                            ORDER BY turn_index ASC, created_at ASC 
+                            LIMIT 2
+                        );
+                    """, (session_id,))
+                
+                # 3. Fetch max turn index to append
+                cur.execute("SELECT COALESCE(MAX(turn_index), -1) FROM chat_sessions WHERE session_id = %s;", (session_id,))
+                max_idx = cur.fetchone()[0]
+                next_idx = max_idx + 1
+                
+                # 4. Insert message
+                cur.execute("""
+                    INSERT INTO chat_sessions (session_id, turn_index, role, content)
+                    VALUES (%s, %s, %s, %s);
+                """, (session_id, next_idx, role, content))
+    except Exception as e:
+        st.error(f"Failed to persist message to database: {e}")
+
+def delete_session(session_id):
+    """Remove all message history associated with a session ID."""
+    try:
+        with db.get_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute("DELETE FROM chat_sessions WHERE session_id = %s;", (session_id,))
+    except Exception as e:
+        st.error(f"Failed to delete session history: {e}")
 
 # --- Diagnostics Module ---
 def run_diagnostics():
@@ -141,6 +212,47 @@ if diag_status["errors"]:
         st.error(err)
     st.info("💡 You can fix configuration issues in the Settings panel in the sidebar.")
 
+# --- Sidebar: Chat Sessions Manager ---
+st.sidebar.header("💬 Chat Sessions")
+sessions_list = get_all_sessions()
+
+if "current_session" not in st.session_state:
+    st.session_state.current_session = sessions_list[0]
+
+# Adjust session selection if current_session is removed
+if st.session_state.current_session not in sessions_list:
+    st.session_state.current_session = sessions_list[0]
+
+selected_session = st.sidebar.selectbox(
+    "Active Session",
+    sessions_list,
+    index=sessions_list.index(st.session_state.current_session),
+    disabled=diag_status["db"] != "OK"
+)
+
+if selected_session != st.session_state.current_session:
+    st.session_state.current_session = selected_session
+    st.rerun()
+
+col1, col2 = st.sidebar.columns(2)
+with col1:
+    if st.button("➕ New Chat", disabled=len(sessions_list) >= config.MAX_CHATS or diag_status["db"] != "OK", use_container_width=True):
+        # Generate new chat name
+        for i in range(1, config.MAX_CHATS + 1):
+            candidate = f"Chat {i}"
+            if candidate not in sessions_list:
+                save_message_to_db(candidate, "system", "Initialized")
+                st.session_state.current_session = candidate
+                st.rerun()
+with col2:
+    if st.button("🗑️ Delete", disabled=len(sessions_list) <= 1 or diag_status["db"] != "OK", use_container_width=True):
+        delete_session(st.session_state.current_session)
+        remaining = [s for s in sessions_list if s != st.session_state.current_session]
+        st.session_state.current_session = remaining[0]
+        st.rerun()
+
+st.sidebar.divider()
+
 # --- Sidebar: File Upload & Ingestion ---
 st.sidebar.header("📁 Document Management")
 
@@ -155,7 +267,6 @@ uploaded_files = st.sidebar.file_uploader(
 if uploaded_files:
     for uploaded_file in uploaded_files:
         save_path = os.path.join("sources", uploaded_file.name)
-        # Avoid unnecessary re-writes
         file_bytes = uploaded_file.getbuffer()
         with open(save_path, "wb") as f:
             f.write(file_bytes)
@@ -174,7 +285,7 @@ st.sidebar.divider()
 
 # --- Sidebar: Ingested File Selection & Constraints ---
 st.sidebar.subheader("🔍 Search Scope Settings")
-search_all = st.sidebar.checkbox("Search all files", value=True)
+search_all = st.sidebar.checkbox("Search all files", value=True, disabled=diag_status["db"] != "OK")
 
 selected_files = []
 ingested_list = get_ingested_files()
@@ -187,49 +298,43 @@ if ingested_list:
             if st.sidebar.checkbox(basename, value=True, key=f"filter_{file_path}"):
                 selected_files.append(file_path)
     else:
-        # Show all files checked and disabled
         for file_path in ingested_list:
             basename = os.path.basename(file_path)
             st.sidebar.checkbox(basename, value=True, disabled=True, key=f"disabled_{file_path}")
 else:
     st.sidebar.info("No documents ingested yet. Upload some above.")
 
-# --- Session State Initialization ---
-if "messages" not in st.session_state:
-    st.session_state.messages = []
+# --- Fetch Chat History ---
+# Filter out structural initialization/system messages
+raw_msgs = get_session_messages(st.session_state.current_session)
+st.session_state.messages = [m for m in raw_msgs if m["role"] != "system"]
 
 # --- Render Chat History ---
 for msg in st.session_state.messages:
     with st.chat_message(msg["role"]):
         st.write(msg["content"])
-        if msg.get("citations"):
-            st.markdown("**Cited Sources:**")
-            for source, dist in msg["citations"]:
-                st.caption(f"📁 {source} (Distance: {dist:.4f})")
 
 # --- User Input & Retrieval Execution ---
 input_disabled = len(diag_status["errors"]) > 0 or (not search_all and not selected_files)
 if question := st.chat_input("Ask a question...", disabled=input_disabled):
-    # Append user question to chat
-    st.session_state.messages.append({"role": "user", "content": question})
+    # Append user question to view and save to DB
     with st.chat_message("user"):
         st.write(question)
+    save_message_to_db(st.session_state.current_session, "user", question)
         
     # Generate RAG response
     with st.chat_message("assistant"):
         response_placeholder = st.empty()
-        citations_placeholder = st.empty()
         
         try:
             with st.spinner("Searching knowledge base..."):
-                # Retrieve relevant context using chosen search filters
                 source_paths_filter = None if search_all else selected_files
                 results = query.retrieve(question, source_paths=source_paths_filter)
                 
             if not results:
                 answer_text = "No matching document chunks found in the selected files. Please adjust search filters or ingest more text."
                 response_placeholder.write(answer_text)
-                st.session_state.messages.append({"role": "assistant", "content": answer_text})
+                save_message_to_db(st.session_state.current_session, "assistant", answer_text)
             else:
                 # Streaming answer generation
                 with st.spinner("Reasoning and generating answer..."):
@@ -241,26 +346,22 @@ if question := st.chat_input("Ask a question...", disabled=input_disabled):
                         response_placeholder.write(answer_text)
                 
                 # Format citations
-                citations = []
+                citations_str = "\n\n**Cited Sources:**\n"
                 cited_set = set()
                 for path, idx, _, dist in results:
                     cited_set.add((path, dist))
                 
-                sorted_citations = sorted(cited_set, key=lambda x: x[1])
+                for path, dist in sorted(cited_set, key=lambda x: x[1]):
+                    citations_str += f"- {os.path.basename(path)} (Distance: {dist:.4f})\n"
                 
-                # Render Citations below answer
-                with citations_placeholder.container():
-                    st.markdown("**Cited Sources:**")
-                    for path, dist in sorted_citations:
-                        st.caption(f"📁 {path} (Distance: {dist:.4f})")
-                        citations.append((path, dist))
+                # Append citations directly to the displayed text and save it to DB
+                full_response = answer_text + citations_str
+                response_placeholder.write(full_response)
                 
-                # Save answer & citations to session state
-                st.session_state.messages.append({
-                    "role": "assistant",
-                    "content": answer_text,
-                    "citations": citations
-                })
+                save_message_to_db(st.session_state.current_session, "assistant", full_response)
+                
+            # Force UI rerun to update state immediately
+            st.rerun()
                 
         except Exception as e:
             st.error(f"An error occurred during query execution: {e}")
