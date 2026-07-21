@@ -71,7 +71,6 @@ def save_message_to_db(session_id, role, content):
                 count = cur.fetchone()[0]
                 
                 # 2. If count >= 100 (50 turns), delete the oldest turn (2 messages)
-                # Keep system initialization messages
                 if count >= (config.MAX_TURNS_PER_CHAT * 2):
                     cur.execute("""
                         DELETE FROM chat_sessions 
@@ -237,7 +236,6 @@ if selected_session != st.session_state.current_session:
 col1, col2 = st.sidebar.columns(2)
 with col1:
     if st.button("➕ New Chat", disabled=len(sessions_list) >= config.MAX_CHATS or diag_status["db"] != "OK", use_container_width=True):
-        # Generate new chat name
         for i in range(1, config.MAX_CHATS + 1):
             candidate = f"Chat {i}"
             if candidate not in sessions_list:
@@ -304,6 +302,75 @@ if ingested_list:
 else:
     st.sidebar.info("No documents ingested yet. Upload some above.")
 
+st.sidebar.divider()
+
+# --- Sidebar: System Configuration Panel ---
+with st.sidebar.expander("⚙️ System Configuration"):
+    current_settings = config.load_settings()
+    
+    with st.form("settings_form"):
+        st.caption("⚡ Model configuration settings:")
+        lm_url = st.text_input("LM Studio Base URL", value=current_settings["LM_STUDIO_BASE_URL"])
+        chat_model = st.text_input("Chat Model", value=current_settings["CHAT_MODEL"])
+        embed_model = st.text_input("Embedding Model", value=current_settings["EMBEDDING_MODEL"])
+        embed_dim = st.number_input("Embedding Dimension", value=int(current_settings["EMBEDDING_DIM"]), min_value=1)
+        
+        st.caption("💾 Database configuration settings:")
+        db_name = st.text_input("DB Name", value=current_settings["DB_NAME"])
+        db_host = st.text_input("DB Host", value=current_settings["DB_HOST"])
+        db_port = st.text_input("DB Port", value=current_settings["DB_PORT"])
+        db_user = st.text_input("DB User", value=current_settings["DB_USER"])
+        db_password = st.text_input("DB Password", value=current_settings["DB_PASSWORD"], type="password")
+        
+        st.caption("📏 Chunking and Retrieval settings:")
+        top_k = st.number_input("Top K Matches", value=int(current_settings["TOP_K"]), min_value=1)
+        chunk_size = st.number_input("Chunk Size (characters)", value=int(current_settings["CHUNK_SIZE"]), min_value=1)
+        chunk_overlap = st.number_input("Chunk Overlap (characters)", value=int(current_settings["CHUNK_OVERLAP"]), min_value=0)
+        max_turns = st.number_input("Max Turns Per Chat", value=int(current_settings["MAX_TURNS_PER_CHAT"]), min_value=1)
+        max_chats = st.number_input("Max Chat Sessions", value=int(current_settings["MAX_CHATS"]), min_value=1)
+        
+        save_clicked = st.form_submit_button("Save Settings")
+        
+        if save_clicked:
+            updated_settings = {
+                "LM_STUDIO_BASE_URL": lm_url.strip(),
+                "CHAT_MODEL": chat_model.strip(),
+                "EMBEDDING_MODEL": embed_model.strip(),
+                "EMBEDDING_DIM": int(embed_dim),
+                "DB_NAME": db_name.strip(),
+                "DB_HOST": db_host.strip(),
+                "DB_PORT": db_port.strip(),
+                "DB_USER": db_user.strip(),
+                "DB_PASSWORD": db_password,
+                "TOP_K": int(top_k),
+                "CHUNK_SIZE": int(chunk_size),
+                "CHUNK_OVERLAP": int(chunk_overlap),
+                "MAX_TURNS_PER_CHAT": int(max_turns),
+                "MAX_CHATS": int(max_chats)
+            }
+            
+            # Check if settings require a re-ingestion warning
+            reingest = (
+                updated_settings["EMBEDDING_MODEL"] != current_settings["EMBEDDING_MODEL"] or
+                updated_settings["EMBEDDING_DIM"] != current_settings["EMBEDDING_DIM"] or
+                updated_settings["CHUNK_SIZE"] != current_settings["CHUNK_SIZE"] or
+                updated_settings["CHUNK_OVERLAP"] != current_settings["CHUNK_OVERLAP"]
+            )
+            
+            config.save_settings(updated_settings)
+            config.reload_config()
+            
+            st.success("Settings saved successfully!")
+            if reingest:
+                st.warning("⚠️ Ingestion parameters have changed. You must re-ingest files for these changes to take full effect.")
+            st.rerun()
+
+    if st.button("Reset to System Defaults", use_container_width=True):
+        config.save_settings(config.DEFAULT_CONFIG)
+        config.reload_config()
+        st.success("Reset settings to system defaults.")
+        st.rerun()
+
 # --- Fetch Chat History ---
 # Filter out structural initialization/system messages
 raw_msgs = get_session_messages(st.session_state.current_session)
@@ -360,7 +427,6 @@ if question := st.chat_input("Ask a question...", disabled=input_disabled):
                 
                 save_message_to_db(st.session_state.current_session, "assistant", full_response)
                 
-            # Force UI rerun to update state immediately
             st.rerun()
                 
         except Exception as e:

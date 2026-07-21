@@ -60,5 +60,13 @@ if [ $? -ne 0 ]; then
 fi
 
 echo "Database schema is up to date."
+
+# 5. Launch Streamlit UI
+echo "Starting Streamlit UI..."
+python3 -m streamlit run app.py &
+STREAMLIT_PID=$!
+echo $STREAMLIT_PID >> .rag_pids
+echo "UI launch triggered. It should open in your default browser."
+
 echo "Startup completed successfully."
 exit 0

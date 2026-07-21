@@ -54,5 +54,11 @@ if %errorlevel% neq 0 (
 )
 
 echo Database schema is up to date.
+
+:: 5. Launch Streamlit UI
+echo Starting Streamlit UI...
+powershell -Command "$p = Start-Process python -ArgumentList '-m streamlit run app.py' -PassThru -NoNewWindow; $p.Id | Out-File -Append -Encoding ascii .rag_pids"
+echo UI launch triggered. It should open in your default browser.
+
 echo Startup completed successfully.
 exit /b 0

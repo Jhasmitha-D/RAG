@@ -74,13 +74,19 @@ python ingest.py
 ```
 *Note: Ingestion is idempotent. Re-running the script clears previous chunks of the same files before re-inserting.*
 
-### 3. Query the RAG System
+### 3. Query the RAG System (CLI)
 Ask questions based on your ingested documents:
 ```bash
 python query.py "Your question here"
 ```
 
-### 4. Stop Services
+### 4. Run the Streamlit GUI
+Start the graphical chat user interface (incorporating file uploaders, corpus search filters, dynamic settings editing, and session managers):
+```bash
+streamlit run app.py
+```
+
+### 5. Stop Services
 Clean up background processes started by the startup script:
 - **Windows:** `stop.bat`
 - **Unix:** `./stop.sh`
