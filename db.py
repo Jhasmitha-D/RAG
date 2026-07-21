@@ -77,6 +77,20 @@ def init_db():
                 cur.execute(create_table_query)
                 print("Table 'documents' verified/created.")
 
+                # Create chat_sessions table
+                create_sessions_table_query = """
+                CREATE TABLE IF NOT EXISTS chat_sessions (
+                    id SERIAL PRIMARY KEY,
+                    session_id TEXT NOT NULL,
+                    turn_index INT NOT NULL,
+                    role TEXT NOT NULL,
+                    content TEXT NOT NULL,
+                    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+                );
+                """
+                cur.execute(create_sessions_table_query)
+                print("Table 'chat_sessions' verified/created.")
+
                 # 3. Create index (HNSW index for cosine distance)
                 # We compose the index name to include dimension for safety
                 index_name = "documents_embedding_hnsw_idx"

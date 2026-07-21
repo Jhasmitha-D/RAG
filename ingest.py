@@ -63,9 +63,14 @@ def get_embeddings(texts):
     client = OpenAI(base_url=config.LM_STUDIO_BASE_URL, api_key="lm-studio")
     embeddings = []
     for text in texts:
+        # Prepend prefix for document chunks if using the nomic-embed model
+        embed_input = text
+        if "nomic" in config.EMBEDDING_MODEL.lower():
+            embed_input = f"search_document: {text}"
+            
         try:
             response = client.embeddings.create(
-                input=text,
+                input=embed_input,
                 model=config.EMBEDDING_MODEL
             )
             embeddings.append(response.data[0].embedding)
