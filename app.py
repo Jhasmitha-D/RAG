@@ -17,9 +17,22 @@ st.set_page_config(
     layout="wide"
 )
 
-# --- Dynamic Configuration Reloading ---
 # Ensure configuration matches settings.json
 config.reload_config()
+
+# Ensure local sources directory exists
+os.makedirs("sources", exist_ok=True)
+
+# --- Database Helpers ---
+def get_ingested_files():
+    """Retrieve distinct ingested document paths from PostgreSQL."""
+    try:
+        with db.get_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT DISTINCT source_path FROM documents ORDER BY source_path;")
+                return [row[0] for row in cur.fetchall()]
+    except Exception:
+        return []
 
 # --- Diagnostics Module ---
 def run_diagnostics():
@@ -128,6 +141,59 @@ if diag_status["errors"]:
         st.error(err)
     st.info("💡 You can fix configuration issues in the Settings panel in the sidebar.")
 
+# --- Sidebar: File Upload & Ingestion ---
+st.sidebar.header("📁 Document Management")
+
+# Multiple File Uploader
+uploaded_files = st.sidebar.file_uploader(
+    "Upload Files (.txt, .md, .pdf)",
+    type=["txt", "md", "pdf"],
+    accept_multiple_files=True,
+    disabled=diag_status["db"] != "OK"
+)
+
+if uploaded_files:
+    for uploaded_file in uploaded_files:
+        save_path = os.path.join("sources", uploaded_file.name)
+        # Avoid unnecessary re-writes
+        file_bytes = uploaded_file.getbuffer()
+        with open(save_path, "wb") as f:
+            f.write(file_bytes)
+            
+        # Ingest file dynamically
+        try:
+            with st.sidebar.spinner(f"Ingesting {uploaded_file.name}..."):
+                with db.get_connection() as conn:
+                    import ingest
+                    ingest.ingest_file(save_path, conn)
+            st.sidebar.success(f"Ingested: {uploaded_file.name}")
+        except Exception as e:
+            st.sidebar.error(f"Failed to ingest {uploaded_file.name}: {e}")
+
+st.sidebar.divider()
+
+# --- Sidebar: Ingested File Selection & Constraints ---
+st.sidebar.subheader("🔍 Search Scope Settings")
+search_all = st.sidebar.checkbox("Search all files", value=True)
+
+selected_files = []
+ingested_list = get_ingested_files()
+
+if ingested_list:
+    if not search_all:
+        st.sidebar.caption("Filter corpus search selection:")
+        for file_path in ingested_list:
+            basename = os.path.basename(file_path)
+            if st.sidebar.checkbox(basename, value=True, key=f"filter_{file_path}"):
+                selected_files.append(file_path)
+    else:
+        # Show all files checked and disabled
+        for file_path in ingested_list:
+            basename = os.path.basename(file_path)
+            st.sidebar.checkbox(basename, value=True, disabled=True, key=f"disabled_{file_path}")
+else:
+    st.sidebar.info("No documents ingested yet. Upload some above.")
+
 # --- Session State Initialization ---
 if "messages" not in st.session_state:
     st.session_state.messages = []
@@ -142,7 +208,8 @@ for msg in st.session_state.messages:
                 st.caption(f"📁 {source} (Distance: {dist:.4f})")
 
 # --- User Input & Retrieval Execution ---
-if question := st.chat_input("Ask a question about your documents...", disabled=len(diag_status["errors"]) > 0):
+input_disabled = len(diag_status["errors"]) > 0 or (not search_all and not selected_files)
+if question := st.chat_input("Ask a question...", disabled=input_disabled):
     # Append user question to chat
     st.session_state.messages.append({"role": "user", "content": question})
     with st.chat_message("user"):
@@ -155,11 +222,12 @@ if question := st.chat_input("Ask a question about your documents...", disabled=
         
         try:
             with st.spinner("Searching knowledge base..."):
-                # Retrieve relevant context
-                results = query.retrieve(question)
+                # Retrieve relevant context using chosen search filters
+                source_paths_filter = None if search_all else selected_files
+                results = query.retrieve(question, source_paths=source_paths_filter)
                 
             if not results:
-                answer_text = "No matching document chunks found in the database. Please ingest some documents first."
+                answer_text = "No matching document chunks found in the selected files. Please adjust search filters or ingest more text."
                 response_placeholder.write(answer_text)
                 st.session_state.messages.append({"role": "assistant", "content": answer_text})
             else:
@@ -196,3 +264,7 @@ if question := st.chat_input("Ask a question about your documents...", disabled=
                 
         except Exception as e:
             st.error(f"An error occurred during query execution: {e}")
+            
+# Show error warning if Search All is disabled and no files are selected
+if not search_all and not selected_files and ingested_list:
+    st.warning("⚠️ Search scope is restricted but no files are selected. Please check at least one file in the sidebar to enable chat.")
