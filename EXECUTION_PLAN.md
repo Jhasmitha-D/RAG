@@ -47,7 +47,7 @@ From the current state of this repo to a hosted app. Tick each box as you go.
   eval/        # test set + benchmarks
   tests/
   ```
-- [ ] Replace `sources.py` with a folder argument: `python -m ingest <folder>`.
+- [x] Replace `sources.py` with a folder argument: `python -m ingest [files/folders]` (default `data/`, recursive). Removed `sources.py` and the app's write to it; one failed file no longer stops the batch.
 
 ## Phase 2: Check laptop hardware
 

@@ -35,25 +35,6 @@ def get_ingested_files():
     except Exception:
         return []
 
-def add_source_to_sources_py(file_path):
-    """Add a file path to sources.py configuration dynamically."""
-    try:
-        import sources
-        import importlib
-        paths = getattr(sources, "SOURCE_PATHS", [])
-        if file_path not in paths:
-            paths.append(file_path)
-            with open("sources.py", "w", encoding="utf-8") as f:
-                f.write("# Standalone file containing the list of source file paths for ingestion.\n")
-                f.write("# Supports .txt, .md, and .pdf files.\n\n")
-                f.write("SOURCE_PATHS = [\n")
-                for p in paths:
-                    f.write(f'    "{p}",\n')
-                f.write("]\n")
-            importlib.reload(sources)
-    except Exception as e:
-        st.error(f"Failed to update sources.py configuration: {e}")
-
 def get_all_sessions():
     """Retrieve all unique session IDs from the PostgreSQL database."""
     try:
@@ -309,8 +290,6 @@ if uploaded_files:
                         import ingest
                         ingest.ingest_file(save_path, conn)
                     
-                    # Update sources.py config file
-                    add_source_to_sources_py(save_path)
                     
                     st.success(f"✅ Ingested: {uploaded_file.name}")
                     st.session_state.processed_uploads.add(file_id)

@@ -39,13 +39,7 @@ Copy `.env.example` to `.env` and set your database password there. Never commit
 
 Modify the configuration files to fit your environment:
 
-1. **`sources.py`**: Add the absolute or relative file paths to documents you want to ingest:
-   ```python
-   SOURCE_PATHS = [
-       "sample.txt",
-       "docs/manual.pdf",
-   ]
-   ```
+1. **Documents**: put the files to ingest (`.txt`, `.md`, `.pdf`) in the `data/` folder (ignored by git), or pass files/folders to the ingest command.
 2. **`config.py`**: Configure database credentials, models, and chunk sizes:
    ```python
    DB_NAME = "rag"
@@ -72,7 +66,8 @@ Run the startup script to check PostgreSQL and LM Studio services, create the `r
 ### 2. Ingest Documents
 Process the source files, chunk them, fetch embeddings, and save them in PostgreSQL:
 ```bash
-python -m ingest
+python -m ingest                 # everything in data/
+python -m ingest docs/ notes.md  # specific folders or files
 ```
 *Note: Ingestion is idempotent. Re-running the script clears previous chunks of the same files before re-inserting.*
 

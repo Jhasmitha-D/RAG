@@ -5,8 +5,10 @@ from openai import OpenAI
 from pypdf import PdfReader
 
 import config
-import sources
 import db
+
+DEFAULT_FOLDER = "data"
+SUPPORTED_EXTENSIONS = (".txt", ".md", ".pdf")
 
 def extract_text_via_ocr(file_path):
     """Render PDF pages as images in memory using PyMuPDF and perform text recognition via RapidOCR."""
@@ -158,25 +160,49 @@ def ingest_file(file_path, conn):
                 
     print(f"Ingested {len(chunks)} chunks for '{file_path}' successfully.")
 
+def collect_files(paths):
+    """Expand files and folders (recursively) into a sorted list of supported files."""
+    files = []
+    for path in paths:
+        if os.path.isdir(path):
+            for root, _, names in os.walk(path):
+                for name in names:
+                    if name.lower().endswith(SUPPORTED_EXTENSIONS):
+                        files.append(os.path.join(root, name))
+        elif os.path.isfile(path):
+            if path.lower().endswith(SUPPORTED_EXTENSIONS):
+                files.append(path)
+            else:
+                print(f"Skipping unsupported file: {path}", file=sys.stderr)
+        else:
+            print(f"Warning: '{path}' not found. Skipping.", file=sys.stderr)
+    # Same path style as the app's uploads (data/name.pdf) so database entries match
+    return sorted({os.path.normpath(f).replace(os.sep, "/") for f in files})
+
 def main():
-    # Check database and table structure
+    """Usage: python -m ingest [file_or_folder ...]   (default: the data/ folder)"""
     db.init_db()
 
-    # Determine files to ingest
-    if len(sys.argv) > 1:
-        files_to_ingest = sys.argv[1:]
-    else:
-        if not hasattr(sources, 'SOURCE_PATHS') or not sources.SOURCE_PATHS:
-            print("No source paths specified in sources.py. Please configure documents to ingest.")
-            return
-        files_to_ingest = sources.SOURCE_PATHS
+    files_to_ingest = collect_files(sys.argv[1:] or [DEFAULT_FOLDER])
+    if not files_to_ingest:
+        print(f"No supported files ({', '.join(SUPPORTED_EXTENSIONS)}) found.")
+        return
 
+    failed = []
     try:
         with db.get_connection() as conn:
             for file_path in files_to_ingest:
-                ingest_file(file_path, conn)
+                try:
+                    ingest_file(file_path, conn)
+                except ValueError as e:
+                    print(f"Error: {e}", file=sys.stderr)
+                    failed.append(file_path)
     except psycopg.Error as e:
         print(f"Database error: {e}", file=sys.stderr)
+        sys.exit(1)
+
+    print(f"Done: {len(files_to_ingest) - len(failed)} ingested, {len(failed)} failed.")
+    if failed:
         sys.exit(1)
 
 if __name__ == "__main__":
