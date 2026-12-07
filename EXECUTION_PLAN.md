@@ -52,8 +52,8 @@ From the current state of this repo to a hosted app. Tick each box as you go.
 
 ## Phase 2: Check laptop hardware
 
-- [ ] Check for an NVIDIA GPU: Task Manager → Performance → GPU, or run `nvidia-smi`.
-- [ ] Choose model sizes from the result:
+- [x] Check for an NVIDIA GPU. Result: **no NVIDIA GPU**; only Intel Iris Xe (integrated). Laptop is treated as **CPU only**.
+- [x] Choose model sizes: **CPU-only column** below. faster-whisper `small` (`int8`); OCR kept for images; image captions with Moondream (optional, slow) or skipped; tags/summaries with the 3B model on CPU as an overnight batch. Optional: try LM Studio's Vulkan backend on the Iris Xe; optional `--provider api` (Groq) for faster tagging.
 
 | | NVIDIA GPU | CPU only |
 |---|---|---|
