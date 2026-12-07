@@ -34,7 +34,7 @@ From the current state of this repo to a hosted app. Tick each box as you go.
 
 ## Phase 1: Restructure the project
 
-- [ ] Create a virtual environment and pin versions in `requirements.txt`.
+- [x] Create a virtual environment (`python -m venv .venv`, Python 3.11 on Windows) and pin versions in `requirements.txt` (from `pip freeze`, saved in `data/freeze.txt`). App verified working inside the venv.
 - [ ] Split into modules:
   ```
   converter/   # file -> Markdown
