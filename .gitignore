@@ -14,3 +14,4 @@ null
 # Data (keep documents out of git)
 data/
 *.pdf
+!samples/*.pdf

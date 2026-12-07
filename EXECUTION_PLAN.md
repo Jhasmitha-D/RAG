@@ -28,9 +28,10 @@ From the current state of this repo to a hosted app. Tick each box as you go.
 - [x] Back up the repo before the rewrite: `data/RAG-backup-before-phase0.bundle`.
 - [x] Rewrite git history (`git filter-branch`): removed all PDFs and `.pyc` files, replaced the old password, set every commit author to `Jhasmitha D <jhasmitha29@gmail.com>`. Verified: 0 password hits, 0 PDFs, `.git` = 89 KB.
 - [x] Force-push to `github.com/Jhasmitha-D/RAG`.
-- [ ] Delete `data/RAG-backup-before-phase0.bundle` once you've confirmed GitHub looks right.
+- [x] Delete `data/RAG-backup-before-phase0.bundle` (push confirmed).
 - [ ] Clear old database rows stored under root paths: `TRUNCATE documents;` in `psql`, then `python ingest.py`.
-- [ ] Add a small, legally shareable sample set in `samples/` (public-domain PDF, your own slides, audio, image, code file).
+- [x] Add an original, shareable sample set in `samples/` (one topic, photosynthesis): Markdown, PDF, DOCX, PPTX, XLSX, PNG diagram, Python file, plus a README with one test question per file. Tracked in git (`!samples/*.pdf` in `.gitignore`).
+- [ ] Add audio and video samples: record a short spoken clip and a short video on the same topic.
 
 ## Phase 1: Restructure the project
 
