@@ -17,18 +17,20 @@ From the current state of this repo to a hosted app. Tick each box as you go.
 
 ## Phase 0: Security and clean-up (do first, the repo is public)
 
-- [ ] Change the Postgres password (it is hardcoded in `config.py` and pushed to GitHub).
-- [ ] Move all secrets to `.env`; load them with `python-dotenv` (already in requirements). Remove the defaults from `config.py`.
-- [ ] Add `.gitignore`: `.env`, `__pycache__/`, `*.pdf`, `.rag_pids`, `null`, `settings.json`, `data/`, `.venv/`.
-- [ ] Delete stray files: `null`, root-level PDFs, `.rag_pids`.
-- [ ] Remove the copyrighted novel PDFs and the old password from git history:
-  ```bash
-  pip install git-filter-repo
-  git filter-repo --invert-paths --path "From Blood and Ash - Jennifer L. Armentrout.pdf" --path "A Kingdom of Flesh and Fire_ A - Jennifer L. A.pdf" --path ARES-BG.pdf --path sources/ARES-BG.pdf
-  git filter-repo --replace-text <(echo 'REMOVED==>REMOVED')
-  git remote add origin <url>   # filter-repo removes the remote
-  git push --force origin main
-  ```
+- [ ] Change the Postgres password (the old one was public): `ALTER USER postgres PASSWORD '...';` in `psql`.
+- [ ] Put the new password in `.env` **and** `settings.json` (or the app's settings page); `settings.json` overrides `.env`.
+- [x] Move secrets to `.env`; removed the default password from `config.py`; added `.env.example` and README setup note.
+- [x] Add `.gitignore`: `.env`, `settings.json`, `__pycache__/`, `*.pyc`, `.venv/`, `.rag_pids`, `null`, `data/`, `*.pdf`.
+- [x] Delete stray files: `null`, stale `.rag_pids`, `__pycache__/`; stop tracking `__pycache__` in git.
+- [x] Move the PDFs to `data/` (ignored by git); `sources.py` points to `data/...`.
+- [x] Delete the duplicate `sources/ARES-BG.pdf` and the unused `sources/` folder.
+- [x] Uploads in the Streamlit app now save to `data/` (`app.py`).
+- [x] Commit your pending edits separately (`OCR fallback, upload and settings updates`).
+- [x] Back up the repo before the rewrite: `data/RAG-backup-before-phase0.bundle`.
+- [x] Rewrite git history (`git filter-branch`): removed all PDFs and `.pyc` files, replaced the old password, set every commit author to `Jhasmitha D <jhasmitha29@gmail.com>`. Verified: 0 password hits, 0 PDFs, `.git` = 89 KB.
+- [x] Force-push to `github.com/Jhasmitha-D/RAG`.
+- [ ] Delete `data/RAG-backup-before-phase0.bundle` once you've confirmed GitHub looks right.
+- [ ] Clear old database rows stored under root paths: `TRUNCATE documents;` in `psql`, then `python ingest.py`.
 - [ ] Add a small, legally shareable sample set in `samples/` (public-domain PDF, your own slides, audio, image, code file).
 
 ## Phase 1: Restructure the project
