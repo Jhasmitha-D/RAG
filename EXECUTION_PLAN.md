@@ -91,6 +91,8 @@ From the current state of this repo to a hosted app. Tick each box as you go.
 - [ ] `create extension if not exists vector;`
 - [ ] Table columns: `id, source_path, file_type, level, location, chunk_index, content, tag, tag_confidence, embedding vector(768), tsv tsvector`.
 - [ ] Indexes: HNSW on `embedding` (cosine), GIN on `tsv`.
+- [ ] Latency: local `.env` uses `DB_HOST=127.0.0.1`, not `localhost` (avoids the Windows IPv6 lookup delay on every connection).
+- [ ] Latency: one shared connection pool (`psycopg-pool`, created once with `st.cache_resource` / at API start-up) instead of a new connection per query.
 - [ ] Check the free tier's storage limit and inactivity pause rules; note them in the README.
 - [ ] Test: run ingest from the laptop on `samples/` against Supabase.
 
@@ -100,10 +102,12 @@ From the current state of this repo to a hosted app. Tick each box as you go.
 - [ ] Reranker: `bge-reranker-base` (CPU) → top 5.
 - [ ] Rule-based router: summary questions ("summarise", "overview") → `level in (section, file)`; otherwise → chunks.
 - [ ] Use tags as a boost in ranking, never as a hard filter.
+- [ ] Latency: until the reranker is in, lower `TOP_K` from 30 to 6–8 (fewer chunks in the prompt means faster answers from the 3B model).
 
 ## Phase 7: Agentic and explainable answering (`agents/`, `explain/`)
 
 - [ ] LLM client reads `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY` from `.env` (Groq in the cloud, LM Studio locally).
+- [ ] Latency: create the OpenAI client once and reuse it (not one per question).
 - [ ] One call with a fixed system prompt, structured JSON output `{answer_sentences: [{text, chunk_ids}]}`, `temperature=0`, `max_tokens≈400`.
 - [ ] Verifier: NLI model (`deberta-v3-small` NLI or MiniLM NLI) scores each sentence against its cited chunks.
 - [ ] If groundedness is below the threshold: retry once with more context; otherwise return "low confidence."
@@ -117,6 +121,9 @@ From the current state of this repo to a hosted app. Tick each box as you go.
 - [ ] Access key check (header) + per-user limit (for example 20 questions/hour).
 - [ ] Streamlit calls the API only: chat, highlighted sources, confidence bars, file-type filter.
 - [ ] Remove or disable upload/ingest from the hosted UI (ingest stays on the laptop).
+- [ ] Latency: cache the health/diagnostics check for 30 s (`st.cache_data(ttl=30)`), not on every click.
+- [ ] Latency: cache the session and ingested-file lists; refresh only after an upload, delete or new chat.
+- [ ] Latency: put the chat area in `st.fragment` so chat interactions don't re-run the whole page.
 
 ## Phase 9: Evaluation (`eval/`)
 
