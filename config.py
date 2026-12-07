@@ -17,7 +17,7 @@ DEFAULT_CONFIG = {
     "EMBEDDING_DIM": 768,
     "CHUNK_SIZE": 500,
     "CHUNK_OVERLAP": 50,
-    "TOP_K": 3,
+    "TOP_K": 30,
     "MAX_TURNS_PER_CHAT": 50,
     "MAX_CHATS": 5
 }

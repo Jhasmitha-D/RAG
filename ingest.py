@@ -8,8 +8,45 @@ import config
 import sources
 import db
 
+def extract_text_via_ocr(file_path):
+    """Render PDF pages as images in memory using PyMuPDF and perform text recognition via RapidOCR."""
+    import fitz  # PyMuPDF
+    from rapidocr_onnxruntime import RapidOCR
+    
+    print(f"No digital text found in '{file_path}'. Starting OCR extraction (this might take a minute)...")
+    
+    engine = RapidOCR()
+    doc = fitz.open(file_path)
+    full_text = []
+    
+    for page_num in range(len(doc)):
+        page = doc[page_num]
+        
+        # Render page to high-quality image (pixmap) at 150 DPI (zoom 2x) for better OCR accuracy
+        zoom = 2.0
+        mat = fitz.Matrix(zoom, zoom)
+        pix = page.get_pixmap(matrix=mat)
+        
+        # Convert pixmap to PNG bytes
+        img_bytes = pix.tobytes("png")
+        
+        # Perform OCR
+        result, elapse = engine(img_bytes)
+        
+        page_text = []
+        if result:
+            for line in result:
+                # RapidOCR format: [box, text_content, confidence]
+                text_content = line[1]
+                page_text.append(text_content)
+                
+        full_text.append("\n".join(page_text))
+        print(f"OCR Progress: Page {page_num + 1}/{len(doc)} processed.")
+        
+    return "\n\n".join(full_text)
+
 def extract_text(file_path):
-    """Extract text content from a TXT, MD, or PDF file."""
+    """Extract text content from a TXT, MD, or PDF file, falling back to OCR if empty."""
     _, ext = os.path.splitext(file_path.lower())
     if ext in ('.txt', '.md'):
         with open(file_path, 'r', encoding='utf-8', errors='ignore') as f:
@@ -21,7 +58,13 @@ def extract_text(file_path):
             page_text = page.extract_text()
             if page_text:
                 text.append(page_text)
-        return "\n".join(text)
+        extracted = "\n".join(text)
+        
+        # Trigger OCR fallback if no standard text was extracted
+        if not extracted.strip():
+            extracted = extract_text_via_ocr(file_path)
+            
+        return extracted
     else:
         raise ValueError(f"Unsupported file extension: {ext}")
 
@@ -90,13 +133,11 @@ def ingest_file(file_path, conn):
     try:
         text = extract_text(file_path)
     except Exception as e:
-        print(f"Warning: Failed to read/parse '{file_path}': {e}. Skipping.", file=sys.stderr)
-        return
+        raise ValueError(f"Failed to read/parse '{file_path}': {e}")
 
     chunks = chunk_text(text, config.CHUNK_SIZE, config.CHUNK_OVERLAP)
     if not chunks:
-        print(f"No text extracted or chunks generated for '{file_path}'.")
-        return
+        raise ValueError(f"No text could be extracted or chunked from '{file_path}'. The file might be empty, scanned (image-only), or in an unsupported format.")
 
     print(f"Generating embeddings for {len(chunks)} chunks using model '{config.EMBEDDING_MODEL}'...")
     embeddings = get_embeddings(chunks)
@@ -118,19 +159,22 @@ def ingest_file(file_path, conn):
     print(f"Ingested {len(chunks)} chunks for '{file_path}' successfully.")
 
 def main():
-    if not hasattr(sources, 'SOURCE_PATHS') or not sources.SOURCE_PATHS:
-        print("No source paths specified in sources.py. Please configure documents to ingest.")
-        return
-
     # Check database and table structure
     db.init_db()
 
+    # Determine files to ingest
+    if len(sys.argv) > 1:
+        files_to_ingest = sys.argv[1:]
+    else:
+        if not hasattr(sources, 'SOURCE_PATHS') or not sources.SOURCE_PATHS:
+            print("No source paths specified in sources.py. Please configure documents to ingest.")
+            return
+        files_to_ingest = sources.SOURCE_PATHS
+
     try:
         with db.get_connection() as conn:
-            for file_path in sources.SOURCE_PATHS:
+            for file_path in files_to_ingest:
                 ingest_file(file_path, conn)
-            # psycopg connection automatically commits when exiting the context manager 
-            # if no transaction was explicitly rolled back
     except psycopg.Error as e:
         print(f"Database error: {e}", file=sys.stderr)
         sys.exit(1)
