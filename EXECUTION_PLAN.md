@@ -1,0 +1,166 @@
+# Execution Plan: Multimodal, Agentic, Explainable RAG
+
+From the current state of this repo to a hosted app. Tick each box as you go.
+
+**Final architecture**
+
+| Part | Runs on |
+|---|---|
+| Conversion, tags, summaries, embeddings, upload | Laptop (offline batch) |
+| Database (Postgres + pgvector) | Supabase |
+| API (FastAPI) + UI (Streamlit) + query embedding + reranker + NLI verifier | Oracle Always Free VM (ARM, 2 OCPU / 12 GB) |
+| Answer generation | Groq (OpenAI-compatible API) |
+
+**Supported inputs:** documents (PDF, DOCX, PPTX, XLSX, HTML, TXT, MD), images, audio, video, code (`.c`, `.py`, `.java`, `.js`, ...).
+
+---
+
+## Phase 0: Security and clean-up (do first, the repo is public)
+
+- [ ] Change the Postgres password (it is hardcoded in `config.py` and pushed to GitHub).
+- [ ] Move all secrets to `.env`; load them with `python-dotenv` (already in requirements). Remove the defaults from `config.py`.
+- [ ] Add `.gitignore`: `.env`, `__pycache__/`, `*.pdf`, `.rag_pids`, `null`, `settings.json`, `data/`, `.venv/`.
+- [ ] Delete stray files: `null`, root-level PDFs, `.rag_pids`.
+- [ ] Remove the copyrighted novel PDFs and the old password from git history:
+  ```bash
+  pip install git-filter-repo
+  git filter-repo --invert-paths --path "From Blood and Ash - Jennifer L. Armentrout.pdf" --path "A Kingdom of Flesh and Fire_ A - Jennifer L. A.pdf" --path ARES-BG.pdf --path sources/ARES-BG.pdf
+  git filter-repo --replace-text <(echo 'REMOVED==>REMOVED')
+  git remote add origin <url>   # filter-repo removes the remote
+  git push --force origin main
+  ```
+- [ ] Add a small, legally shareable sample set in `samples/` (public-domain PDF, your own slides, audio, image, code file).
+
+## Phase 1: Restructure the project
+
+- [ ] Create a virtual environment and pin versions in `requirements.txt`.
+- [ ] Split into modules:
+  ```
+  converter/   # file -> Markdown
+  ingest/      # chunk, tag, summarise, embed, upload
+  retrieval/   # hybrid search, rerank, router
+  agents/      # answer + verifier loop
+  explain/     # highlights, confidence scores
+  api/         # FastAPI
+  ui/          # Streamlit (calls the API)
+  eval/        # test set + benchmarks
+  tests/
+  ```
+- [ ] Replace `sources.py` with a folder argument: `python -m ingest <folder>`.
+
+## Phase 2: Check laptop hardware
+
+- [ ] Check for an NVIDIA GPU: Task Manager → Performance → GPU, or run `nvidia-smi`.
+- [ ] Choose model sizes from the result:
+
+| | NVIDIA GPU | CPU only |
+|---|---|---|
+| faster-whisper | `medium`, `float16` | `small`, `int8` |
+| Vision captions | Qwen2.5-VL 3B in LM Studio | Skip captions or use Moondream; keep OCR |
+| Tags/summaries (3B) | LM Studio GPU offload | LM Studio CPU, run overnight |
+
+## Phase 3: Multimodal converter (`converter/`)
+
+- [ ] One handler per type, all returning Markdown + metadata:
+  - [ ] PDF: `pymupdf` text; RapidOCR fallback (reuse the existing code); keep page numbers.
+  - [ ] DOCX/PPTX/XLSX/HTML: `markitdown` or `python-docx`, `python-pptx`, `openpyxl`; spreadsheets as Markdown tables; slide numbers kept.
+  - [ ] Images: RapidOCR text + optional vision caption.
+  - [ ] Audio: faster-whisper with segment timestamps.
+  - [ ] Video: `ffmpeg -i in.mp4 -vn -ac 1 -ar 16000 out.wav`, then the audio handler; keep timestamps.
+  - [ ] Code: fenced block tagged with the language; split by function/class.
+- [ ] YAML front matter per file: `source`, `type`, `hash`, `pages`/`duration`, `converted_at`.
+- [ ] Skip files whose hash is unchanged; log failures and continue.
+- [ ] Parallel workers for documents; one worker at a time for Whisper.
+- [ ] Output to `data/markdown/`.
+
+## Phase 4: Ingest (`ingest/`, laptop)
+
+- [ ] Chunk on Markdown headings, then by size (keep the existing word-boundary logic).
+- [ ] Store per chunk: source, type, page/slide/timestamp, chunk index.
+- [ ] **One-line tag** per chunk using the local 3B model.
+- [ ] **Validate tags:** NLI check (chunk entails tag) + embedding similarity + format rules; regenerate once; otherwise mark `unverified`. Store `tag_confidence`.
+- [ ] **Summary layer:** section and file summaries, stored as chunks with `level = section | file`.
+- [ ] **Embeddings:** `nomic-embed-text-v1.5` through `sentence-transformers` (or `fastembed`) on both laptop and VM, not the LM Studio GGUF version, so both sides produce the same vectors. Use the `search_document:` and `search_query:` prefixes.
+- [ ] Batch the embedding calls.
+- [ ] Upload to Supabase in one transaction per file (delete old rows for that source first, as now).
+
+## Phase 5: Database (Supabase)
+
+- [ ] Create a Supabase project; copy the connection string into `.env`.
+- [ ] `create extension if not exists vector;`
+- [ ] Table columns: `id, source_path, file_type, level, location, chunk_index, content, tag, tag_confidence, embedding vector(768), tsv tsvector`.
+- [ ] Indexes: HNSW on `embedding` (cosine), GIN on `tsv`.
+- [ ] Check the free tier's storage limit and inactivity pause rules; note them in the README.
+- [ ] Test: run ingest from the laptop on `samples/` against Supabase.
+
+## Phase 6: Retrieval (`retrieval/`)
+
+- [ ] Hybrid search: pgvector top 30 + Postgres full-text top 30, merged with reciprocal rank fusion.
+- [ ] Reranker: `bge-reranker-base` (CPU) → top 5.
+- [ ] Rule-based router: summary questions ("summarise", "overview") → `level in (section, file)`; otherwise → chunks.
+- [ ] Use tags as a boost in ranking, never as a hard filter.
+
+## Phase 7: Agentic and explainable answering (`agents/`, `explain/`)
+
+- [ ] LLM client reads `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY` from `.env` (Groq in the cloud, LM Studio locally).
+- [ ] One call with a fixed system prompt, structured JSON output `{answer_sentences: [{text, chunk_ids}]}`, `temperature=0`, `max_tokens≈400`.
+- [ ] Verifier: NLI model (`deberta-v3-small` NLI or MiniLM NLI) scores each sentence against its cited chunks.
+- [ ] If groundedness is below the threshold: retry once with more context; otherwise return "low confidence."
+- [ ] Explainability output: source highlights, page/slide/timestamp, rerank score, tag confidence, per-sentence and overall confidence.
+- [ ] Semantic cache: store question embedding + answer; reuse when similarity is above the threshold.
+- [ ] Fallback chain on HTTP 429: second Groq model, then another provider, then a friendly "limit reached" message.
+
+## Phase 8: API and UI
+
+- [ ] FastAPI endpoints: `POST /query`, `GET /sources`, `GET /health`.
+- [ ] Access key check (header) + per-user limit (for example 20 questions/hour).
+- [ ] Streamlit calls the API only: chat, highlighted sources, confidence bars, file-type filter.
+- [ ] Remove or disable upload/ingest from the hosted UI (ingest stays on the laptop).
+
+## Phase 9: Evaluation (`eval/`)
+
+- [ ] Test set: 50–100 questions with expected sources, covering every file type.
+- [ ] RAGAS: faithfulness, answer relevancy, context recall.
+- [ ] Hand-check 50 random tags; record the accuracy.
+- [ ] Latency: average and p95 per stage.
+- [ ] Ablation table: baseline → + heading chunks → + tags → + summaries → + hybrid/rerank → + verifier.
+- [ ] Save results to `eval/results.md`.
+
+## Phase 10: Tests, Docker, CI
+
+- [ ] pytest: one converter test per file type, chunker, router, API with the LLM mocked.
+- [ ] `Dockerfile` for the API + UI; check it builds for **arm64** (the Oracle VM is ARM).
+- [ ] `docker-compose.yml`: `api`, `ui` (local profile adds Postgres + pgvector).
+- [ ] GitHub Actions: lint (`ruff`) + pytest on every push; build the image.
+
+## Phase 11: Oracle VM setup
+
+- [ ] Create an Oracle Cloud account; create an Ampere A1 instance (2 OCPU, 12 GB, Ubuntu). If no capacity, try another availability domain or later.
+- [ ] Save the SSH key; `ssh ubuntu@<ip>`.
+- [ ] Install Docker + Compose plugin.
+- [ ] Choose HTTPS access:
+  - [ ] Cloudflare Tunnel (no open ports needed), **or**
+  - [ ] Caddy reverse proxy with a domain; open ports 80/443 in both the OCI security list and the VM firewall (`iptables`).
+- [ ] Copy `.env` to the VM (never commit it): Supabase URL, Groq key, access key.
+
+## Phase 12: Deploy
+
+- [ ] `git clone` the repo on the VM; `docker compose up -d --build`.
+- [ ] On first start, the models download (nomic, reranker, NLI); confirm RAM use stays under 12 GB.
+- [ ] Check `/health`, then run 5 test questions from your phone.
+- [ ] Set `restart: unless-stopped`; check logs with `docker compose logs -f`.
+- [ ] Run the eval set against the hosted app; add hosted latency to `eval/results.md`.
+
+## Phase 13: Ongoing use
+
+- [ ] Add files: on the laptop run `python -m ingest <folder>` (uploads to Supabase). Nothing to redeploy.
+- [ ] Update code: push to GitHub → on the VM run `git pull && docker compose up -d --build`.
+- [ ] Watch Groq usage on its Limits page.
+
+## Phase 14: README and launch
+
+- [ ] Architecture diagram, setup for local and cloud, `.env.example`.
+- [ ] Benchmark and ablation tables from `eval/results.md`.
+- [ ] Design decisions: small-model strategy, hybrid retrieval, tag validation, NLI verifier.
+- [ ] Live link (access key on request) + screenshots.
+- [ ] Resume line with the measured numbers.

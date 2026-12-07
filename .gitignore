@@ -1,0 +1,17 @@
+# Secrets and local config
+.env
+settings.json
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Runtime files
+.rag_pids
+null
+
+# Data (keep documents out of git)
+data/
+sources/
+*.pdf

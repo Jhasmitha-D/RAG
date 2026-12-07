@@ -10,7 +10,7 @@ DEFAULT_CONFIG = {
     "DB_HOST": "localhost",
     "DB_PORT": "5432",
     "DB_USER": "postgres",
-    "DB_PASSWORD": "REMOVED",
+    "DB_PASSWORD": "",  # set in .env
     "LM_STUDIO_BASE_URL": "http://localhost:1234/v1",
     "CHAT_MODEL": "llama-3.2-3b-instruct",
     "EMBEDDING_MODEL": "nomic-ai/nomic-embed-text-v1.5-GGUF",

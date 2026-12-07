@@ -35,6 +35,8 @@ A complete, lightweight Retrieval-Augmented Generation (RAG) system built in Pyt
 
 ## Configuration
 
+Copy `.env.example` to `.env` and set your database password there. Never commit `.env`.
+
 Modify the configuration files to fit your environment:
 
 1. **`sources.py`**: Add the absolute or relative file paths to documents you want to ingest:
@@ -50,7 +52,7 @@ Modify the configuration files to fit your environment:
    DB_HOST = "localhost"
    DB_PORT = "5432"
    DB_USER = "postgres"
-   DB_PASSWORD = "your_postgres_password"
+   # DB_PASSWORD is read from .env (copy .env.example to .env)
    
    LM_STUDIO_BASE_URL = "http://localhost:1234/v1"
    CHAT_MODEL = "meta-llama-3-8b-instruct"          # Must match model loaded in LM Studio
