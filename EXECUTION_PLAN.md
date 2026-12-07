@@ -53,13 +53,16 @@ From the current state of this repo to a hosted app. Tick each box as you go.
 ## Phase 2: Check laptop hardware
 
 - [x] Check for an NVIDIA GPU. Result: **no NVIDIA GPU**; only Intel Iris Xe (integrated). Laptop is treated as **CPU only**.
-- [x] Choose model sizes: **CPU-only column** below. faster-whisper `small` (`int8`); OCR kept for images; image captions with Moondream (optional, slow) or skipped; tags/summaries with the 3B model on CPU as an overnight batch. Optional: try LM Studio's Vulkan backend on the Iris Xe; optional `--provider api` (Groq) for faster tagging.
+- [x] Choose model sizes: **CPU-only column** below. faster-whisper `small` (`int8`); OCR kept for images; image captions with Moondream (optional, slow) or skipped; tags/summaries with the 3B model on CPU as an overnight batch. Both optional speed-ups accepted (items below).
 
 | | NVIDIA GPU | CPU only |
 |---|---|---|
 | faster-whisper | `medium`, `float16` | `small`, `int8` |
 | Vision captions | Qwen2.5-VL 3B in LM Studio | Skip captions or use Moondream; keep OCR |
 | Tags/summaries (3B) | LM Studio GPU offload | LM Studio CPU, run overnight |
+
+- [ ] Speed-up 1: in LM Studio, switch the runtime to the **Vulkan** llama.cpp backend (Runtime settings), load the 3B model with GPU offload on the Iris Xe, and compare tokens/second with the CPU backend. Keep whichever is faster.
+- [ ] Speed-up 2: create a free Groq account and API key now (needed in Phase 4); store it as `GROQ_API_KEY` in `.env`.
 
 ## Phase 3: Multimodal converter (`converter/`)
 
@@ -80,6 +83,7 @@ From the current state of this repo to a hosted app. Tick each box as you go.
 - [ ] Chunk on Markdown headings, then by size (keep the existing word-boundary logic).
 - [ ] Store per chunk: source, type, page/slide/timestamp, chunk index.
 - [ ] **One-line tag** per chunk using the local 3B model.
+- [ ] Add `--provider local|api` to ingest: `local` = LM Studio (default), `api` = Groq for faster tagging/summaries on small batches; fall back to local on HTTP 429.
 - [ ] **Validate tags:** NLI check (chunk entails tag) + embedding similarity + format rules; regenerate once; otherwise mark `unverified`. Store `tag_confidence`.
 - [ ] **Summary layer:** section and file summaries, stored as chunks with `level = section | file`.
 - [ ] **Embeddings:** `nomic-embed-text-v1.5` through `sentence-transformers` (or `fastembed`) on both laptop and VM, not the LM Studio GGUF version, so both sides produce the same vectors. Use the `search_document:` and `search_query:` prefixes.
