@@ -17,8 +17,7 @@ From the current state of this repo to a hosted app. Tick each box as you go.
 
 ## Phase 0: Security and clean-up (do first, the repo is public)
 
-- [ ] Change the Postgres password (the old one was public): `ALTER USER postgres PASSWORD '...';` in `psql`.
-- [ ] Put the new password in `.env` **and** `settings.json` (or the app's settings page); `settings.json` overrides `.env`.
+- [x] ~~Change the Postgres password~~ Skipped by choice: old password kept (local-only database). It lives only in `.env` and `settings.json`, both ignored by git.
 - [x] Move secrets to `.env`; removed the default password from `config.py`; added `.env.example` and README setup note.
 - [x] Add `.gitignore`: `.env`, `settings.json`, `__pycache__/`, `*.pyc`, `.venv/`, `.rag_pids`, `null`, `data/`, `*.pdf`.
 - [x] Delete stray files: `null`, stale `.rag_pids`, `__pycache__/`; stop tracking `__pycache__` in git.
