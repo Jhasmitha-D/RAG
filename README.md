@@ -72,7 +72,7 @@ Run the startup script to check PostgreSQL and LM Studio services, create the `r
 ### 2. Ingest Documents
 Process the source files, chunk them, fetch embeddings, and save them in PostgreSQL:
 ```bash
-python ingest.py
+python -m ingest
 ```
 *Note: Ingestion is idempotent. Re-running the script clears previous chunks of the same files before re-inserting.*
 

@@ -117,7 +117,7 @@ def main():
         ans, results = answer(question)
         
         if not results:
-            print("\nNo matching document chunks found in database. Have you run ingest.py?")
+            print("\nNo matching document chunks found in database. Have you run 'python -m ingest'?")
             return
             
         print("\n" + "="*40 + " ANSWER " + "="*40)

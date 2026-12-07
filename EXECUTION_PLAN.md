@@ -35,7 +35,7 @@ From the current state of this repo to a hosted app. Tick each box as you go.
 ## Phase 1: Restructure the project
 
 - [x] Create a virtual environment (`python -m venv .venv`, Python 3.11 on Windows) and pin versions in `requirements.txt` (from `pip freeze`, saved in `data/freeze.txt`). App verified working inside the venv.
-- [ ] Split into modules:
+- [x] Split into modules (skeleton created; code moves in phase by phase. `ingest.py` moved to `ingest/pipeline.py` now to avoid a name clash; run it with `python -m ingest`):
   ```
   converter/   # file -> Markdown
   ingest/      # chunk, tag, summarise, embed, upload
