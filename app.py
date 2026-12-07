@@ -20,8 +20,9 @@ st.set_page_config(
 # Ensure configuration matches settings.json
 config.reload_config()
 
-# Ensure local sources directory exists
-os.makedirs("sources", exist_ok=True)
+# Ensure local data directory exists (uploads and documents, ignored by git)
+DATA_DIR = "data"
+os.makedirs(DATA_DIR, exist_ok=True)
 
 # --- Database & Session Helpers ---
 def get_ingested_files():
@@ -293,12 +294,12 @@ if uploaded_files:
             
     if new_files_to_process:
         for uploaded_file, file_id in new_files_to_process:
-            save_path = uploaded_file.name  # Save directly to the project's root directory
+            save_path = os.path.join(DATA_DIR, uploaded_file.name).replace(os.sep, "/")
             
             status_box = st.sidebar.empty()
             try:
                 with status_box.container():
-                    st.info(f"💾 Saving '{uploaded_file.name}' to root folder...")
+                    st.info(f"💾 Saving '{uploaded_file.name}' to data folder...")
                     file_bytes = uploaded_file.getbuffer()
                     with open(save_path, "wb") as f:
                         f.write(file_bytes)

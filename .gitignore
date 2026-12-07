@@ -13,5 +13,4 @@ null
 
 # Data (keep documents out of git)
 data/
-sources/
 *.pdf
