@@ -12,4 +12,5 @@ Original sample content on one topic (photosynthesis), written for this project 
 | calvin_cycle_diagram.png | Image (OCR) | What does the Calvin cycle use, according to the diagram? |
 | photosynthesis_rate.py | Code | What model does photosynthesis_rate use? |
 
-Audio and video samples still to add: record a short spoken clip and a short video on the same topic.
+| OD-Pass_demo_edited.mp4 | Video | (transcript test) |
+| WhatsApp Audio 2026-12-07 at 3.38.22 PM.mp4 | Audio (mp4 container) | (transcript test) |

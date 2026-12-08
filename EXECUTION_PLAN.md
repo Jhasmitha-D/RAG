@@ -31,7 +31,7 @@ From the current state of this repo to a hosted app. Tick each box as you go.
 - [x] Delete `data/RAG-backup-before-phase0.bundle` (push confirmed).
 - [ ] Clear old database rows stored under root paths: `TRUNCATE documents;` in `psql`, then `python ingest.py`.
 - [x] Add an original, shareable sample set in `samples/` (one topic, photosynthesis): Markdown, PDF, DOCX, PPTX, XLSX, PNG diagram, Python file, plus a README with one test question per file. Tracked in git (`!samples/*.pdf` in `.gitignore`).
-- [ ] Add audio and video samples: record a short spoken clip and a short video on the same topic.
+- [x] Add audio and video samples (`OD-Pass_demo_edited.mp4`, a WhatsApp voice note), approved for publishing.
 
 ## Phase 1: Restructure the project
 
