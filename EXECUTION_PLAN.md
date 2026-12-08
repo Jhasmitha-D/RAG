@@ -90,7 +90,10 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
 - [x] Vision model: Moondream2 (ggml-org GGUF) failed in LM Studio ("Failed to tokenize prompt", non-standard chat template) and was deleted. Using **Qwen2.5-VL-3B-Instruct (Q8)**, which works in chat.
 - [ ] Put the Qwen2.5-VL model id in `.env` as `VISION_MODEL`.
 - [ ] Laptop test: `python -m converter samples` -> check `data/markdown/`; then add an audio and a video sample and re-run.
-- [ ] Clear old rows and rebuild: `TRUNCATE documents;` -> `python -m converter` -> `python -m ingest`.
+- [x] Converter skips a file when its Markdown already exists in `data/markdown/` with the same source hash (read from the front matter; manifest file removed). `--force` reconverts.
+- [x] Ingest skips a file when the database already holds that exact version (new `content_hash` column); changed files are replaced. `--force` re-ingests.
+- [x] Reset for one file, a set of files/folders, or everything: `python -m ingest --reset ...` / `--reset-all` (database), `python -m converter --reset ...` / `--reset-all` (Markdown); app sidebar **Reset data** does both.
+- [ ] Clear old rows and rebuild: `python -m ingest --reset-all` -> `python -m converter` -> `python -m ingest`.
 
 ## Phase 4: Ingest (`ingest/`, laptop)
 

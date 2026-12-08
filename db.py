@@ -75,6 +75,7 @@ def init_db():
                 );
                 """
                 cur.execute(create_table_query)
+                cur.execute("ALTER TABLE documents ADD COLUMN IF NOT EXISTS content_hash TEXT;")
                 print("Table 'documents' verified/created.")
 
                 # Create chat_sessions table

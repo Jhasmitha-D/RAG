@@ -286,16 +286,18 @@ if uploaded_files:
                     with open(save_path, "wb") as f:
                         f.write(file_bytes)
                     
-                    st.info(f"🔄 Converting '{uploaded_file.name}' to Markdown...")
+                    st.info(f"🔄 Converting '{uploaded_file.name}' to Markdown (skipped if unchanged)...")
                     md_path = converter.convert_and_save(save_path, root=DATA_DIR)
 
                     st.info(f"⚡ Ingesting and embedding '{uploaded_file.name}'...")
                     with db.get_connection() as conn:
                         import ingest
-                        ingest.ingest_file(md_path, conn)
-                    
-                    
-                    st.success(f"✅ Ingested: {uploaded_file.name}")
+                        outcome = ingest.ingest_file(md_path, conn)
+
+                    if outcome == "skipped":
+                        st.success(f"✅ Already ingested (unchanged): {uploaded_file.name}")
+                    else:
+                        st.success(f"✅ Ingested: {uploaded_file.name}")
                     st.session_state.processed_uploads.add(file_id)
             except Exception as e:
                 st.sidebar.error(f"❌ Failed to ingest {uploaded_file.name}: {e}")
@@ -325,6 +327,31 @@ if ingested_list:
             st.sidebar.checkbox(basename, value=True, disabled=True, key=f"disabled_{file_path}")
 else:
     st.sidebar.info("No documents ingested yet. Upload some above.")
+
+# --- Sidebar: Reset ingested data ---
+with st.sidebar.expander("🗑️ Reset data"):
+    st.caption("Removes stored chunks and the converted Markdown, so files are converted and "
+               "ingested again next time. Your original files are kept.")
+    if "reset_message" in st.session_state:
+        st.success(st.session_state.pop("reset_message"))
+    to_reset = st.multiselect("Files to reset", ingested_list,
+                              format_func=lambda p: os.path.basename(p).removesuffix(".md"),
+                              disabled=diag_status["db"] != "OK")
+    if st.button("Reset selected", disabled=not to_reset):
+        import ingest
+        with db.get_connection() as conn:
+            chunks = ingest.delete_rows(conn, to_reset)
+        files = converter.remove_outputs(to_reset)
+        st.session_state.reset_message = f"Reset {len(to_reset)} file(s): {chunks} chunks, {len(files)} Markdown file(s) removed."
+        st.rerun()
+    confirm_all = st.checkbox("I want to remove all ingested data", disabled=diag_status["db"] != "OK")
+    if st.button("Reset all data", type="primary", disabled=not confirm_all):
+        import ingest
+        with db.get_connection() as conn:
+            chunks = ingest.delete_rows(conn, None)
+        files = converter.remove_outputs(None)
+        st.session_state.reset_message = f"Reset everything: {chunks} chunks, {len(files)} Markdown file(s) removed."
+        st.rerun()
 
 st.sidebar.divider()
 

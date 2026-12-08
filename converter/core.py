@@ -9,7 +9,6 @@ from datetime import datetime, timezone
 
 DEFAULT_INPUT = "data"
 DEFAULT_OUTPUT = os.path.join("data", "markdown")
-MANIFEST = ".manifest.json"
 ERROR_LOG = "errors.log"
 
 TYPES = {
@@ -82,10 +81,12 @@ def output_path(path, root, out_dir):
     return os.path.join(out_dir, rel + ".md")
 
 
-def convert_and_save(path, out_dir=DEFAULT_OUTPUT, root=None, provider="api"):
-    """Convert one file and write its Markdown. Returns the output path. Used by the app's upload."""
-    markdown, _ = convert_file(path, provider)
+def convert_and_save(path, out_dir=DEFAULT_OUTPUT, root=None, provider="api", force=False):
+    """Convert one file and write its Markdown, unless an up-to-date copy exists. Returns the output path."""
     out = output_path(path, root, out_dir)
+    if not force and is_up_to_date(path, out):
+        return norm(out)
+    markdown, _ = convert_file(path, provider)
     os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
     with open(out, "w", encoding="utf-8") as f:
         f.write(markdown)
@@ -115,20 +116,53 @@ def collect(paths, out_dir):
     return sorted(found)
 
 
-def _load_manifest(out_dir):
+def read_front_matter(md_path):
+    """Return the metadata dict at the top of a converted Markdown file ({} if none)."""
+    meta = {}
     try:
-        with open(os.path.join(out_dir, MANIFEST), encoding="utf-8") as f:
-            return json.load(f)
-    except (OSError, ValueError):
-        return {}
+        with open(md_path, encoding="utf-8") as f:
+            if f.readline().strip() != "---":
+                return meta
+            for line in f:
+                line = line.rstrip("\n")
+                if line == "---":
+                    break
+                key, _, value = line.partition(": ")
+                try:
+                    meta[key] = json.loads(value)
+                except ValueError:
+                    meta[key] = value
+    except OSError:
+        pass
+    return meta
 
 
-def _save_manifest(out_dir, manifest):
-    os.makedirs(out_dir, exist_ok=True)
-    tmp = os.path.join(out_dir, MANIFEST + ".tmp")
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(manifest, f, indent=1)
-    os.replace(tmp, os.path.join(out_dir, MANIFEST))
+def is_up_to_date(path, out):
+    """True if the Markdown output exists and was made from this exact file content."""
+    return os.path.exists(out) and read_front_matter(out).get("hash") == sha256(path)
+
+
+def remove_outputs(paths=None, out_dir=DEFAULT_OUTPUT):
+    """Delete converted Markdown for the given files/folders, or all of it when paths is None."""
+    removed = []
+    if paths is None:
+        for dirpath, _, names in os.walk(out_dir):
+            for name in names:
+                if name.endswith(".md") or name == ERROR_LOG:
+                    os.remove(os.path.join(dirpath, name))
+                    removed.append(norm(os.path.join(dirpath, name)))
+        return removed
+    for path, root in collect(paths, out_dir):
+        out = output_path(path, root, out_dir)
+        if os.path.exists(out):
+            os.remove(out)
+            removed.append(norm(out))
+    # Markdown paths passed directly (e.g. from the app) are removed as-is
+    for p in paths:
+        if p.endswith(".md") and os.path.abspath(p).startswith(os.path.abspath(out_dir)) and os.path.exists(p):
+            os.remove(p)
+            removed.append(norm(p))
+    return removed
 
 
 def _work(args):
@@ -142,13 +176,10 @@ def _work(args):
 
 def convert_batch(paths, out_dir=DEFAULT_OUTPUT, provider="api", workers=4, force=False):
     files = collect(paths, out_dir)
-    manifest = _load_manifest(out_dir)
     todo, skipped = [], 0
     for path, root in files:
-        key = norm(path)
-        entry = manifest.get(key)
         out = output_path(path, root, out_dir)
-        if not force and entry and os.path.exists(out) and entry.get("hash") == sha256(path):
+        if not force and is_up_to_date(path, out):  # checks the hash stored in the existing Markdown
             skipped += 1
             continue
         todo.append((path, root, out))
@@ -166,8 +197,7 @@ def convert_batch(paths, out_dir=DEFAULT_OUTPUT, provider="api", workers=4, forc
         os.makedirs(os.path.dirname(out), exist_ok=True)
         with open(out, "w", encoding="utf-8") as f:
             f.write(markdown)
-        manifest[norm(path)] = {"hash": sha256(path), "output": norm(out)}
-        _save_manifest(out_dir, manifest)  # saved after each file, so a stopped run resumes
+        # Written file by file, so a stopped run resumes where it left off
         ok += 1
         print(f"  ok  {norm(path)} -> {norm(out)}")
 

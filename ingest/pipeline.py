@@ -1,3 +1,5 @@
+import argparse
+import hashlib
 import os
 import sys
 import psycopg
@@ -131,11 +133,92 @@ def get_embeddings(texts):
             sys.exit(1)
     return embeddings
 
-def ingest_file(file_path, conn):
-    """Chunk, embed, and upsert a single file into the database."""
+def norm(path):
+    return os.path.normpath(path).replace(os.sep, "/")
+
+
+def file_hash(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+_schema_checked = False
+
+
+def ensure_schema(conn):
+    """Add the content_hash column used to skip unchanged files (safe to run repeatedly)."""
+    global _schema_checked
+    if not _schema_checked:
+        with conn.cursor() as cur:
+            cur.execute("ALTER TABLE documents ADD COLUMN IF NOT EXISTS content_hash TEXT")
+        conn.commit()
+        _schema_checked = True
+
+
+def is_ingested(conn, file_path, content_hash):
+    """True if the database already holds this exact version of the file."""
+    with conn.cursor() as cur:
+        cur.execute("SELECT 1 FROM documents WHERE source_path = %s AND content_hash = %s LIMIT 1",
+                    (file_path, content_hash))
+        return cur.fetchone() is not None
+
+
+def _like_escape(text):
+    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _match_patterns(paths):
+    """Turn files/folders (original or Markdown paths) into LIKE patterns for source_path."""
+    import converter
+    md_root = norm(converter.DEFAULT_OUTPUT)
+    patterns = set()
+    for p in paths:
+        n = norm(p)
+        if os.path.isdir(p):
+            patterns.add(_like_escape(n.rstrip("/")) + "/%")
+            if not n.startswith(md_root):  # data/notes -> data/markdown/notes/%
+                md_dir = norm(os.path.join(converter.DEFAULT_OUTPUT, os.path.relpath(p, converter.DEFAULT_INPUT)))
+                patterns.add(_like_escape(md_dir) + "/%")
+        else:
+            patterns.add(_like_escape(n))
+            if not n.startswith(md_root):  # data/a.pdf -> data/markdown/a.pdf.md
+                md_file = norm(converter.core.output_path(p, converter.DEFAULT_INPUT, converter.DEFAULT_OUTPUT))
+                patterns.add(_like_escape(md_file))
+    return sorted(patterns)
+
+
+def delete_rows(conn, paths=None):
+    """Remove ingested chunks for the given files/folders, or everything when paths is None.
+    Returns the number of chunks removed."""
+    with conn.transaction():
+        with conn.cursor() as cur:
+            if paths is None:
+                cur.execute("SELECT COUNT(*) FROM documents")
+                count = cur.fetchone()[0]
+                cur.execute("TRUNCATE documents RESTART IDENTITY")
+                return count
+            count = 0
+            for pattern in _match_patterns(paths):
+                cur.execute("DELETE FROM documents WHERE source_path LIKE %s", (pattern,))
+                count += cur.rowcount
+            return count
+
+
+def ingest_file(file_path, conn, force=False):
+    """Chunk, embed, and upsert a single file. Returns "skipped" if this version is already ingested."""
     if not os.path.exists(file_path):
         print(f"Warning: File not found at '{file_path}'. Skipping ingestion for this source.", file=sys.stderr)
-        return
+        return "missing"
+
+    file_path = norm(file_path)
+    ensure_schema(conn)
+    content_hash = file_hash(file_path)
+    if not force and is_ingested(conn, file_path, content_hash):
+        print(f"Unchanged, already ingested: '{file_path}'")
+        return "skipped"
 
     print(f"Reading '{file_path}'...")
     try:
@@ -158,13 +241,14 @@ def ingest_file(file_path, conn):
             
             # Insert the new chunks and embeddings
             insert_query = """
-            INSERT INTO documents (source_path, chunk_index, content, embedding)
-            VALUES (%s, %s, %s, %s)
+            INSERT INTO documents (source_path, chunk_index, content, embedding, content_hash)
+            VALUES (%s, %s, %s, %s, %s)
             """
             for idx, (chunk, embedding) in enumerate(zip(chunks, embeddings)):
-                cur.execute(insert_query, (file_path, idx, chunk, embedding))
-                
+                cur.execute(insert_query, (file_path, idx, chunk, embedding, content_hash))
+
     print(f"Ingested {len(chunks)} chunks for '{file_path}' successfully.")
+    return "ingested"
 
 def collect_files(paths):
     """Expand files and folders (recursively) into a sorted list of supported files."""
@@ -186,20 +270,36 @@ def collect_files(paths):
     return sorted({os.path.normpath(f).replace(os.sep, "/") for f in files})
 
 def main():
-    """Usage: python -m ingest [file_or_folder ...]   (default: data/markdown, created by python -m converter)"""
+    parser = argparse.ArgumentParser(prog="python -m ingest", description="Chunk, embed and store converted files.")
+    parser.add_argument("paths", nargs="*", help=f"files or folders (default: {DEFAULT_FOLDER})")
+    parser.add_argument("--force", action="store_true", help="re-ingest even if unchanged")
+    parser.add_argument("--reset", action="store_true", help="delete stored chunks for the given files/folders (no ingest)")
+    parser.add_argument("--reset-all", action="store_true", help="delete ALL stored chunks (no ingest)")
+    args = parser.parse_args()
+
     db.init_db()
 
-    files_to_ingest = collect_files(sys.argv[1:] or [DEFAULT_FOLDER])
+    if args.reset or args.reset_all:
+        if args.reset and not args.reset_all and not args.paths:
+            parser.error("--reset needs the files/folders to reset (or use --reset-all)")
+        with db.get_connection() as conn:
+            ensure_schema(conn)
+            removed = delete_rows(conn, None if args.reset_all else args.paths)
+        print(f"Removed {removed} chunk(s) from the database.")
+        return
+
+    files_to_ingest = collect_files(args.paths or [DEFAULT_FOLDER])
     if not files_to_ingest:
         print(f"No supported files ({', '.join(SUPPORTED_EXTENSIONS)}) found.")
         return
 
+    counts = {"ingested": 0, "skipped": 0, "missing": 0}
     failed = []
     try:
         with db.get_connection() as conn:
             for file_path in files_to_ingest:
                 try:
-                    ingest_file(file_path, conn)
+                    counts[ingest_file(file_path, conn, force=args.force)] += 1
                 except ValueError as e:
                     print(f"Error: {e}", file=sys.stderr)
                     failed.append(file_path)
@@ -207,7 +307,7 @@ def main():
         print(f"Database error: {e}", file=sys.stderr)
         sys.exit(1)
 
-    print(f"Done: {len(files_to_ingest) - len(failed)} ingested, {len(failed)} failed.")
+    print(f"Done: {counts['ingested']} ingested, {counts['skipped']} unchanged, {len(failed)} failed.")
     if failed:
         sys.exit(1)
 

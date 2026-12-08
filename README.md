@@ -69,7 +69,7 @@ Converts documents (PDF, DOCX, PPTX, XLSX, HTML, CSV, TXT, MD), images (OCR + op
 python -m converter                          # everything in data/
 python -m converter lectures/ --provider local   # local Whisper instead of Groq
 ```
-Unchanged files are skipped on re-runs; failures are logged to `data/markdown/errors.log`. Needs `ffmpeg` on PATH for audio/video.
+Files whose Markdown already exists and matches (by content hash) are skipped; failures are logged to `data/markdown/errors.log`. Use `--force` to reconvert. Needs `ffmpeg` on PATH for audio/video.
 
 ### 3. Ingest Documents
 Process the source files, chunk them, fetch embeddings, and save them in PostgreSQL:
@@ -77,6 +77,16 @@ Process the source files, chunk them, fetch embeddings, and save them in Postgre
 python -m ingest                 # everything in data/markdown/
 python -m ingest docs/ notes.md  # specific folders or files
 ```
+Files already in the database with the same content are skipped (`--force` to re-ingest).
+
+**Reset** (files, folders or everything; originals are never deleted):
+```bash
+python -m ingest --reset data/report.pdf      # remove its chunks from the database
+python -m converter --reset data/report.pdf   # remove its converted Markdown
+python -m ingest --reset-all                  # empty the database
+python -m converter --reset-all               # remove all converted Markdown
+```
+The app's sidebar has the same options under **Reset data**.
 *Note: Ingestion is idempotent. Re-running the script clears previous chunks of the same files before re-inserting.*
 
 ### 4. Query the RAG System (CLI)
