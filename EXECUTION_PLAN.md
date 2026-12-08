@@ -67,7 +67,7 @@ From the current state of this repo to a hosted app. Tick each box as you go.
   - Answers: `openai/gpt-oss-20b` (primary) → `openai/gpt-oss-120b` → `qwen/qwen3.8-27b` (fallbacks on HTTP 429). Each: 30 req/min, 1K req/day, 8K tokens/min, 200K tokens/day; limits are per model, so about 600K tokens/day in total (roughly 300 questions/day at ~2K tokens each). Use `reasoning_effort="low"` on gpt-oss to save tokens.
   - Transcription: `whisper-large-v3-turbo`: 20 req/min, 2K req/day, 7.2K audio-seconds/hour (2 h), 28.8K/day (8 h).
   - Tagging via API: batch about 10 chunks per request to stay under 1K requests/day.
-- [x] Online vision: OpenRouter account and key created (`OPENROUTER_API_KEY` in `.env`). Free tier: **50 free-model requests/day** (about 2 silent videos + 10 images); $5 key budget unused by free models. Fixed an invalid `.env` line 5 (commented out).
+- [x] Online vision: OpenRouter account and key created (`OPENROUTER_API_KEY` in `.env`). Free tier: **50 free-model requests per UTC day** (resets 05:30 IST; about 2 silent videos + 10 images), **20 requests/minute**; 1,000/day after buying about $10 of credits (one-time, all-time total); 429 when exceeded; 402 if the balance goes negative. $5 key budget unused by free models. Fixed an invalid `.env` line 5 (commented out).
 
 ## Phase 3: Multimodal converter (`converter/`)
 
