@@ -78,6 +78,7 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
   - [x] Images: RapidOCR text + optional description from an LM Studio vision model (`VISION_MODEL` in `.env`).
   - [x] Audio: Groq `whisper-large-v3-turbo` by default (decided), falls back to local faster-whisper `small` (int8) on errors/limits; one `## [hh:mm:ss - hh:mm:ss]` heading per ~minute.
   - [x] Video: ffmpeg extracts mono 16 kHz audio (20-minute pieces), then the audio handler.
+  - [x] Silent videos (no audio track, found when testing `OD-Pass_demo_edited.mp4`): up to 20 evenly spaced frames, each described by the vision model + OCR, with a `## [hh:mm:ss] Frame` heading. `VIDEO_FRAMES=auto|always|never`.
   - [x] Code: fenced block tagged with the language; Python split into one section per top-level function/class.
 - [x] YAML front matter per file: `source`, `type`, `hash`, `pages`/`slides`/`duration_seconds`/`language`, `converted_at`.
 - [x] Skip files whose hash is unchanged (`data/markdown/.manifest.json`, saved after each file so stopped runs resume); log failures to `errors.log` and continue.

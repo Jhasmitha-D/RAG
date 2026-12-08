@@ -22,6 +22,8 @@ WHISPER_LOCAL_MODEL = os.getenv("WHISPER_LOCAL_MODEL", "small")
 VISION_MODEL = os.getenv("VISION_MODEL", "")  # LM Studio id of the vision model; empty = no captions
 AUDIO_CHUNK_SECONDS = 1200  # 20-minute mp3 pieces stay far below Groq's upload size limit
 TRANSCRIPT_BLOCK_SECONDS = 60  # one Markdown heading (with timestamps) per ~minute of speech
+VIDEO_FRAMES = os.getenv("VIDEO_FRAMES", "auto")  # auto = describe frames only for silent videos; always; never
+MAX_VIDEO_FRAMES = int(os.getenv("MAX_VIDEO_FRAMES", "20"))
 
 
 def _warn(msg):
@@ -131,6 +133,27 @@ def _ffmpeg():
     return exe
 
 
+def _probe(path, entries, streams=None):
+    exe = shutil.which("ffprobe")
+    if not exe:
+        return None
+    cmd = [exe, "-v", "error"] + (["-select_streams", streams] if streams else []) + \
+          ["-show_entries", entries, "-of", "csv=p=0", path]
+    return subprocess.run(cmd, capture_output=True, text=True).stdout.strip()
+
+
+def _has_audio(path):
+    out = _probe(path, "stream=index", streams="a")
+    return True if out is None else bool(out)  # without ffprobe, try anyway
+
+
+def _duration(path):
+    try:
+        return float(_probe(path, "format=duration") or 0)
+    except ValueError:
+        return 0.0
+
+
 def _audio_chunks(path, tmpdir):
     """Extract mono 16 kHz speech audio as 20-minute mp3 pieces (works for audio and video files)."""
     pattern = os.path.join(tmpdir, "part%03d.mp3")
@@ -206,6 +229,8 @@ def _format_transcript(segments):
 
 
 def convert_audio(path, provider="api", **_):
+    if not _has_audio(path):
+        return "_No audio track._", {"duration_seconds": round(_duration(path)), "audio": False}
     tmpdir = tempfile.mkdtemp(prefix="rag_audio_")
     try:
         chunks = _audio_chunks(path, tmpdir)
@@ -225,8 +250,47 @@ def convert_audio(path, provider="api", **_):
     return body, {"duration_seconds": round(segments[-1][1]), "transcribed_with": engine}
 
 
+def _describe_frames(path, duration):
+    """Grab evenly spaced frames and describe each (vision model + OCR), for videos with no speech."""
+    if duration <= 0:
+        return "", 0
+    step = max(10.0, duration / MAX_VIDEO_FRAMES)
+    times = [t for t in (step / 2 + i * step for i in range(MAX_VIDEO_FRAMES)) if t < duration]
+    tmpdir = tempfile.mkdtemp(prefix="rag_frames_")
+    sections = []
+    try:
+        for t in times:
+            frame = os.path.join(tmpdir, f"{int(t)}.png")
+            subprocess.run([_ffmpeg(), "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{t:.2f}", "-i", path,
+                            "-frames:v", "1", "-vf", "scale=-2:720", frame], check=True)
+            if not os.path.exists(frame):
+                continue
+            with open(frame, "rb") as f:
+                data = f.read()
+            caption = _caption(data, frame)
+            text = _ocr(data).strip()
+            parts = [caption] if caption else []
+            if text:
+                parts.append("Text on screen:\n" + text)
+            if parts:
+                sections.append(f"## [{_timestamp(t)}] Frame\n\n" + "\n\n".join(parts))
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+    return "\n\n".join(sections), len(sections)
+
+
 def convert_video(path, provider="api", **_):
-    return convert_audio(path, provider=provider)
+    has_audio = _has_audio(path)
+    if has_audio:
+        body, extra = convert_audio(path, provider=provider)
+    else:
+        body, extra = "", {"duration_seconds": round(_duration(path)), "audio": False}
+    if VIDEO_FRAMES == "always" or (VIDEO_FRAMES == "auto" and not has_audio):
+        frames, count = _describe_frames(path, _duration(path))
+        if frames:
+            body = (body + "\n\n" + frames).strip() if body else frames
+        extra["frames_described"] = count
+    return body or "_No speech or readable frames found._", extra
 
 
 # ---------- code ----------
