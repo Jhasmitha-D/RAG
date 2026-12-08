@@ -61,7 +61,7 @@ From the current state of this repo to a hosted app. Tick each box as you go.
 | Vision captions | Qwen2.5-VL 3B in LM Studio | Skip captions or use Moondream; keep OCR |
 | Tags/summaries (3B) | LM Studio GPU offload | LM Studio CPU, run overnight |
 
-- [x] Speed-up 1 (**result: Vulkan is faster; kept Vulkan llama.cpp v2.86.1**, tokens/sec figures to add): in LM Studio, switch the runtime to the **Vulkan** llama.cpp backend (Runtime settings), load the 3B model with GPU offload on the Iris Xe, and compare tokens/second with the CPU backend. Keep whichever is faster.
+- [x] Speed-up 1 (**result: Vulkan is faster; kept Vulkan llama.cpp v2.86.1**; 3B model: 15.92 tok/s on Vulkan, CPU figure to add): in LM Studio, switch the runtime to the **Vulkan** llama.cpp backend (Runtime settings), load the 3B model with GPU offload on the Iris Xe, and compare tokens/second with the CPU backend. Keep whichever is faster.
 - [x] Speed-up 2: Groq account and API key created, stored as `GROQ_API_KEY` in `.env`; key tested (model list returned). Groq also offers `whisper-large-v3-turbo`, usable for fast audio/video transcription in `--provider api` mode.
 - [ ] Record Groq free-tier limits (Settings → Limits) for the chosen text model.
 
