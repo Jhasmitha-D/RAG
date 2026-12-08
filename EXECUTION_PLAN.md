@@ -87,7 +87,8 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
 - [x] Tested here on the samples: DOCX, PPTX, XLSX, MD, PY convert correctly; PDF/PNG/audio need the packages below (test on laptop).
 - [ ] Install on the laptop (venv active): `pip install "markitdown[docx,pptx,xlsx]" faster-whisper`, then pin versions in `requirements.txt`.
 - [ ] Install ffmpeg: `winget install Gyan.FFmpeg`, reopen the terminal, check `ffmpeg -version`.
-- [ ] Vision model: in LM Studio download Moondream (or Qwen2.5-VL-3B-Instruct if Moondream isn't listed), load it, put its model id in `.env` as `VISION_MODEL`.
+- [x] Vision model: Moondream2 (ggml-org GGUF) failed in LM Studio ("Failed to tokenize prompt", non-standard chat template) and was deleted. Using **Qwen2.5-VL-3B-Instruct (Q8)**, which works in chat.
+- [ ] Put the Qwen2.5-VL model id in `.env` as `VISION_MODEL`.
 - [ ] Laptop test: `python -m converter samples` -> check `data/markdown/`; then add an audio and a video sample and re-run.
 - [ ] Clear old rows and rebuild: `TRUNCATE documents;` -> `python -m converter` -> `python -m ingest`.
 
