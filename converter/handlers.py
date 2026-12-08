@@ -140,6 +140,8 @@ def _caption(image_bytes, path):
     mime = "jpeg" if ext in ("jpg", "jpeg") else ext
     url = f"data:image/{mime};base64,{base64.b64encode(image_bytes).decode()}"
     for name, base_url, key, model in _vision_providers():
+        if name in _disabled_vision or model in _disabled_vision:  # disabled earlier in this loop
+            continue
         try:
             client = OpenAI(base_url=base_url, api_key=key, max_retries=1, timeout=180)
             reply = client.chat.completions.create(
@@ -152,8 +154,16 @@ def _caption(image_bytes, path):
             text = (reply.choices[0].message.content or "").strip()
             if text:
                 return text, model
-        except (RateLimitError, APIConnectionError) as e:
-            _disabled_vision.add(name)  # daily limit hit or LM Studio not running: stop trying it this run
+        except RateLimitError as e:
+            detail = str(e)
+            if "per-day" in detail or "per day" in detail.lower():
+                _disabled_vision.add(name)  # account's daily free quota used up: stop using this provider
+                _warn(f"{name} daily limit reached; trying the next option")
+            else:
+                _disabled_vision.add(model)  # this model is busy upstream: try the next model
+                _warn(f"{name} model '{model}' rate-limited ({detail[:160]}); trying the next option")
+        except APIConnectionError as e:
+            _disabled_vision.add(name)  # LM Studio not running / no network: stop trying it this run
             _warn(f"{name} vision unavailable ({type(e).__name__}); trying the next option")
         except NotFoundError:
             _disabled_vision.add(model)  # model retired or renamed: skip it for the rest of the run
