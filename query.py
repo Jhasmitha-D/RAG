@@ -6,17 +6,12 @@ import config
 import db
 
 def query_embedding(text):
-    """Fetch the embedding for a search query from LM Studio."""
-    client = OpenAI(base_url=config.LM_STUDIO_BASE_URL, api_key="lm-studio")
+    """Embed a search question (same model as ingest; see embeddings.py)."""
+    import embeddings
     try:
-        response = client.embeddings.create(
-            input=text,
-            model=config.EMBEDDING_MODEL
-        )
-        return response.data[0].embedding
+        return embeddings.embed_query(text)
     except Exception as e:
-        # We raise the exception so the caller (like Streamlit UI) can handle it gracefully.
-        raise RuntimeError(f"Failed to query LM Studio embedding API. Detail: {e}")
+        raise RuntimeError(f"Failed to embed the question ({embeddings.describe()}). Detail: {e}")
 
 def search_documents(query_vector, source_paths=None, top_k=None):
     """Perform cosine similarity search using pgvector, with optional source_path filtering."""
@@ -29,7 +24,9 @@ def search_documents(query_vector, source_paths=None, top_k=None):
                 if source_paths:
                     # Filter matching ANY of the selected source paths
                     search_query = """
-                    SELECT source_path, chunk_index, content, (embedding <=> %s::vector) as distance
+                    SELECT source_path, chunk_index,
+                           CASE WHEN section <> '' THEN section || E'\n' || content ELSE content END,
+                           (embedding <=> %s::vector) as distance
                     FROM documents
                     WHERE source_path = ANY(%s)
                     ORDER BY distance ASC
@@ -38,7 +35,9 @@ def search_documents(query_vector, source_paths=None, top_k=None):
                     cur.execute(search_query, (query_vector, list(source_paths), top_k))
                 else:
                     search_query = """
-                    SELECT source_path, chunk_index, content, (embedding <=> %s::vector) as distance
+                    SELECT source_path, chunk_index,
+                           CASE WHEN section <> '' THEN section || E'\n' || content ELSE content END,
+                           (embedding <=> %s::vector) as distance
                     FROM documents
                     ORDER BY distance ASC
                     LIMIT %s
@@ -50,12 +49,7 @@ def search_documents(query_vector, source_paths=None, top_k=None):
 
 def retrieve(question, source_paths=None, top_k=None):
     """Refactored retrieval step to embed the query and retrieve matching document chunks."""
-    # Prepend prefix if using the nomic-embed model as specified
-    embed_input = question
-    if "nomic" in config.EMBEDDING_MODEL.lower():
-        embed_input = f"search_query: {question}"
-        
-    q_emb = query_embedding(embed_input)
+    q_emb = query_embedding(question)  # embeddings.py adds the nomic "search_query: " prefix
     return search_documents(q_emb, source_paths, top_k)
 
 def generate_answer(question, context_chunks, stream=False):

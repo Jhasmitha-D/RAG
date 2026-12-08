@@ -7,3 +7,5 @@ pymupdf==2.2
 rapidocr-onnxruntime==1.4.4
 markitdown[docx,pptx,xlsx]==0.1.10
 faster-whisper==1.2.1
+sentence-transformers
+einops

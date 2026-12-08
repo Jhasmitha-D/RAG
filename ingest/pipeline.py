@@ -3,7 +3,6 @@ import hashlib
 import os
 import sys
 import psycopg
-from openai import OpenAI
 from pypdf import PdfReader
 
 import config
@@ -112,26 +111,13 @@ def chunk_text(text, chunk_size, chunk_overlap):
     return chunks
 
 def get_embeddings(texts):
-    """Fetch embeddings from LM Studio for a list of text chunks."""
-    client = OpenAI(base_url=config.LM_STUDIO_BASE_URL, api_key="lm-studio")
-    embeddings = []
-    for text in texts:
-        # Prepend prefix for document chunks if using the nomic-embed model
-        embed_input = text
-        if "nomic" in config.EMBEDDING_MODEL.lower():
-            embed_input = f"search_document: {text}"
-            
-        try:
-            response = client.embeddings.create(
-                input=embed_input,
-                model=config.EMBEDDING_MODEL
-            )
-            embeddings.append(response.data[0].embedding)
-        except Exception as e:
-            print(f"Error querying LM Studio embeddings API: {e}", file=sys.stderr)
-            print("Please ensure LM Studio is running and the embedding model is loaded.", file=sys.stderr)
-            sys.exit(1)
-    return embeddings
+    """Embed chunk texts in batches (sentence-transformers by default; see embeddings.py)."""
+    import embeddings
+    try:
+        return embeddings.embed_documents(texts)
+    except Exception as e:
+        raise ValueError(f"Embedding failed ({embeddings.describe()}): {e}")
+
 
 def norm(path):
     return os.path.normpath(path).replace(os.sep, "/")
@@ -153,7 +139,9 @@ def ensure_schema(conn):
     global _schema_checked
     if not _schema_checked:
         with conn.cursor() as cur:
-            cur.execute("ALTER TABLE documents ADD COLUMN IF NOT EXISTS content_hash TEXT")
+            for column in ("content_hash TEXT", "original_source TEXT", "file_type TEXT",
+                           "section TEXT", "location TEXT", "level TEXT DEFAULT 'chunk'"):
+                cur.execute(f"ALTER TABLE documents ADD COLUMN IF NOT EXISTS {column}")
         conn.commit()
         _schema_checked = True
 
@@ -226,12 +214,24 @@ def ingest_file(file_path, conn, force=False):
     except Exception as e:
         raise ValueError(f"Failed to read/parse '{file_path}': {e}")
 
-    chunks = chunk_text(text, config.CHUNK_SIZE, config.CHUNK_OVERLAP)
+    if file_path.lower().endswith(".md"):
+        # Converter output: split on headings, keep page/slide/timestamp per chunk
+        from .chunking import chunk_markdown
+        with open(file_path, encoding="utf-8", errors="ignore") as f:
+            meta, pieces = chunk_markdown(f.read(), config.CHUNK_SIZE, config.CHUNK_OVERLAP)
+    else:  # plain .txt / .pdf passed directly
+        meta = {}
+        pieces = [{"content": c, "section": "", "location": ""}
+                  for c in chunk_text(text, config.CHUNK_SIZE, config.CHUNK_OVERLAP)]
+    chunks = [p["content"] for p in pieces]
     if not chunks:
         raise ValueError(f"No text could be extracted or chunked from '{file_path}'. The file might be empty, scanned (image-only), or in an unsupported format.")
 
-    print(f"Generating embeddings for {len(chunks)} chunks using model '{config.EMBEDDING_MODEL}'...")
-    embeddings = get_embeddings(chunks)
+    print(f"Embedding {len(chunks)} chunks...")
+    # The heading path goes into the embedded text, so a chunk "knows" which slide/page it is from
+    embeddings = get_embeddings([f"{p['section']}\n{p['content']}" if p["section"] else p["content"] for p in pieces])
+    original = meta.get("source", file_path)
+    file_type = meta.get("type", os.path.splitext(file_path)[1].lstrip(".").lower())
 
     # Use a transaction to delete existing chunks for the same source path and insert new ones
     with conn.transaction():
@@ -241,11 +241,13 @@ def ingest_file(file_path, conn, force=False):
             
             # Insert the new chunks and embeddings
             insert_query = """
-            INSERT INTO documents (source_path, chunk_index, content, embedding, content_hash)
-            VALUES (%s, %s, %s, %s, %s)
+            INSERT INTO documents (source_path, chunk_index, content, embedding, content_hash,
+                                   original_source, file_type, section, location, level)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'chunk')
             """
-            for idx, (chunk, embedding) in enumerate(zip(chunks, embeddings)):
-                cur.execute(insert_query, (file_path, idx, chunk, embedding, content_hash))
+            for idx, (piece, embedding) in enumerate(zip(pieces, embeddings)):
+                cur.execute(insert_query, (file_path, idx, piece["content"], embedding, content_hash,
+                                           original, file_type, piece["section"], piece["location"]))
 
     print(f"Ingested {len(chunks)} chunks for '{file_path}' successfully.")
     return "ingested"

@@ -181,8 +181,9 @@ def run_diagnostics():
                         f"Currently loaded: {loaded_ids}. Please load it or update settings."
                     )
                 
-                # Check for embedding model
-                embed_loaded = any(config.EMBEDDING_MODEL in m_id for m_id in loaded_ids)
+                # Embeddings only come from LM Studio in the legacy setup (EMBEDDING_BACKEND=lmstudio)
+                import embeddings
+                embed_loaded = embeddings.BACKEND != "lmstudio" or any(config.EMBEDDING_MODEL in m_id for m_id in loaded_ids)
                 if not embed_loaded:
                     status["lm_studio"] = "ERROR_EMBED_MODEL"
                     status["errors"].append(

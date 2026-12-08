@@ -101,7 +101,7 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
 - [x] Laptop check 2: both Gemma models returned 429 "Provider returned error" (Google's shared free pool busy; account quota fine); file still converted with OCR only.
 - [x] Laptop check 3: passed at 19:06 with LM Studio closed: both Gemma models and particle-1 were rate-limited upstream, then the discovered `nvidia/nemotron-3.5-super-vl:free` described the Calvin cycle diagram correctly. Discovery found a model the fixed list didn't have. Successful descriptions are now logged (`described by ...`).
 - [x] Self-hosted vision provider: `VISION_SELFHOSTED_URL` (e.g. `http://127.0.0.1:8080/v1`) + optional `VISION_SELFHOSTED_MODEL` (empty = first model the server lists) + optional `VISION_SELFHOSTED_KEY`; `VISION_TIMEOUT_SECONDS` (default 300, CPU servers are slow). Orders: `selfhosted` = own server -> OpenRouter -> LM Studio -> OCR; `local` = LM Studio -> own server -> OpenRouter -> OCR; `api` = OpenRouter -> own server -> LM Studio -> OCR. Server down = skipped for the run. Same OpenAI-compatible code path. Tested with a stubbed server (model auto-detected, fallbacks correct).
-- [ ] Laptop check: use LM Studio's server as the "self-hosted" one (`VISION_PROVIDER=selfhosted`, `VISION_SELFHOSTED_URL=http://localhost:1234/v1`, `VISION_SELFHOSTED_MODEL=qwen2.5-vl-3b-instruct`) and confirm `caption_model` in the output.
+- [ ] (Deferred to Phase 11, test on the VM instead) Laptop check: use LM Studio's server as the "self-hosted" one (`VISION_PROVIDER=selfhosted`, `VISION_SELFHOSTED_URL=http://localhost:1234/v1`, `VISION_SELFHOSTED_MODEL=qwen2.5-vl-3b-instruct`) and confirm `caption_model` in the output.
 - [x] Laptop test: `python -m converter samples`: all 10 samples converted (PDF, DOCX, PPTX, XLSX, MD, PY, PNG with Qwen-VL description, WhatsApp voice note via Groq, 9-minute silent video with 20 frame descriptions in ~12 min, about 36 s per frame).
 - [x] Clean up OCR noise (`clean_ocr` in `converter/handlers.py`): drops hash-like tokens (long hex strings, short hex fragments like `c14f`), lines with fewer than 3 letters/digits, and repeated lines. Applies to PDFs, images and video frames. Re-run with `python -m converter --force` to apply to files already converted.
 - [x] Converter skips a file when its Markdown already exists in `data/markdown/` with the same source hash (read from the front matter; manifest file removed). `--force` reconverts.
@@ -114,15 +114,20 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
 
 ## Phase 4: Ingest (`ingest/`, laptop)
 
-- [ ] Chunk on Markdown headings, then by size (keep the existing word-boundary logic).
-- [ ] Store per chunk: source, type, page/slide/timestamp, chunk index.
+**Stage A: chunks and embeddings**
+- [x] Chunk on Markdown headings, then by size (`ingest/chunking.py`; keeps the word-boundary logic; ignores `#` inside code blocks). Samples: 84 chunks from 10 files.
+- [x] Store per chunk: original source, file type, heading path (`section`), page/slide/timestamp/sheet/function (`location`), chunk index, `level='chunk'` (new columns added automatically). The heading path is embedded with the chunk and shown to the answer model.
 - [ ] **One-line tag** per chunk using the local 3B model.
 - [ ] Add `--provider local|api` to ingest (tags and summaries only; transcription is the converter's `--provider`): `local` = LM Studio (laptop default), `api` = Groq (VM default, laptop option). On the laptop, Groq 429 falls back to LM Studio; on the VM (no LM Studio) the file is ingested **untagged** with `tagged=false` and tagged later by a background job.
 - [ ] **Validate tags:** NLI check (chunk entails tag) + embedding similarity + format rules; regenerate once; otherwise mark `unverified`. Store `tag_confidence`.
 - [ ] **Summary layer:** section and file summaries, stored as chunks with `level = section | file`.
-- [ ] **Embeddings:** `nomic-embed-text-v1.5` through `sentence-transformers` (or `fastembed`) on both laptop and VM, not the LM Studio GGUF version, so both sides produce the same vectors. Use the `search_document:` and `search_query:` prefixes.
-- [ ] Batch the embedding calls.
-- [ ] Switching from LM Studio's nomic (GGUF) to `sentence-transformers` changes the vectors: after the switch, run `python -m ingest --reset-all` and re-ingest everything once.
+- [x] **Embeddings:** `nomic-embed-text-v1.5` through `sentence-transformers` (`embeddings.py`, shared by ingest and search) on both laptop and VM, not the LM Studio GGUF version, so both sides produce the same vectors; `search_document:` / `search_query:` prefixes; `EMBEDDING_BACKEND=lmstudio` keeps the old route. Ingest and search no longer need LM Studio (the app's LM Studio check skips the embedding model).
+- [x] Batch the embedding calls (`EMBEDDING_BATCH_SIZE`, default 16).
+- [ ] Laptop: `pip install sentence-transformers einops`, then pin the versions in `requirements.txt`.
+- [ ] Pin the model revision: after the first download, put the commit hash in `.env` as `EMBEDDING_REVISION` (same value on the VM).
+- [ ] Switching from LM Studio's nomic (GGUF) to `sentence-transformers` changes the vectors: run `python -m ingest --reset-all` then `python -m ingest` once, then ask a test question in the app.
+
+**Stage B: tags** / **Stage C: summaries and duplicates**
 - [ ] Duplicates: skip a file whose content hash already exists under another path (e.g. the same file uploaded on laptop and VM).
 - [ ] Upload to Supabase in one transaction per file (delete old rows for that source first, as now).
 
