@@ -27,7 +27,7 @@ OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 OPENROUTER_VISION_MODELS = [m.strip() for m in os.getenv(
     "OPENROUTER_VISION_MODEL", "google/gemma-4-26b-a4b-it:free,google/gemma-4-31b-it:free").split(",") if m.strip()]
 OPENROUTER_DISCOVERY = os.getenv("OPENROUTER_VISION_DISCOVERY", "1") != "0"
-MAX_MODELS_PER_IMAGE = int(os.getenv("VISION_MAX_MODELS_PER_IMAGE", "4"))  # caps quota used on one bad image
+MAX_MODELS_PER_IMAGE = int(os.getenv("VISION_MAX_MODELS_PER_IMAGE", "15"))  # failed (429) calls did not use quota in testing
 BUSY_RETRY_SECONDS = int(os.getenv("VISION_BUSY_RETRY_SECONDS", "15"))  # wait once when a free model is busy
 AUDIO_CHUNK_SECONDS = 1200  # 20-minute mp3 pieces stay far below Groq's upload size limit
 TRANSCRIPT_BLOCK_SECONDS = 60  # one Markdown heading (with timestamps) per ~minute of speech
