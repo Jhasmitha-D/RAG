@@ -87,7 +87,7 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
 - [x] Output to `data/markdown/` (`a.pdf` -> `a.pdf.md`, sub-folders kept).
 - [x] Ingest now reads `data/markdown/` by default and strips the front matter; the app's upload converts first, then ingests, and accepts all supported types.
 - [x] Tested here on the samples: DOCX, PPTX, XLSX, MD, PY convert correctly; PDF/PNG/audio need the packages below (test on laptop).
-- [ ] Install on the laptop (venv active): `pip install "markitdown[docx,pptx,xlsx]" faster-whisper`, then pin versions in `requirements.txt`.
+- [x] Installed on the laptop and pinned: `markitdown[docx,pptx,xlsx]==0.1.10`, `faster-whisper==1.2.1`.
 - [x] Install ffmpeg (`winget install Gyan.FFmpeg`, ffmpeg 9.1).
 - [x] Vision model: Moondream2 (ggml-org GGUF) failed in LM Studio ("Failed to tokenize prompt", non-standard chat template) and was deleted. Using **Qwen2.5-VL-3B-Instruct (Q8)**, which works in chat.
 - [x] Put the Qwen2.5-VL model id in `.env` as `VISION_MODEL` (`qwen2.5-vl-3b-instruct`).
