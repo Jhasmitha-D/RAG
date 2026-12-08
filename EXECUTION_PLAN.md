@@ -150,6 +150,7 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
   - Catch-up after every ingest run and every app upload: missing tags are added, and files with no summary get one (built from their stored chunks and tags). Unverified tags are not retried automatically (that would spend the daily quota on chunks that keep failing); `--retag` still retries them by hand.
   - `--retag` now also adds missing summaries.
   - `--resummarize [files/folders]` regenerates existing summaries (all files, or the ones given), e.g. after a prompt change; built from stored chunks and tags, about one Groq request per file.
+  - No duplicate summaries: a per-file database lock (advisory lock) lets only one process write a file at a time (ingest, catch-up, re-summarise), the catch-up re-checks inside the lock, and a unique index allows at most one file summary per file.
 - [ ] VM: the background worker runs the same catch-up every 15 minutes (for daily limits), and the UI shows "tags pending" / "summary pending" until then (Phase 8 states).
 - [ ] Laptop test 3: `python -m ingest` (catch-up should add pondweed's summary on its own), then ask "Summarise the Calvin cycle slides" in the app. **Then Phase 4 is done.**
 - [ ] Upload to Supabase in one transaction per file (delete old rows for that source first, as now).

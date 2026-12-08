@@ -148,8 +148,22 @@ def ensure_schema(conn):
             for column in SCHEMA_COLUMNS:
                 cur.execute(f"ALTER TABLE documents ADD COLUMN IF NOT EXISTS {column}")
         conn.commit()
+        _unique_summary_index(conn)
         _backfill_source_hash(conn)
         _schema_checked = True
+
+
+def _unique_summary_index(conn):
+    """Database rule: at most one file summary per file, so no code path can store two."""
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""CREATE UNIQUE INDEX IF NOT EXISTS documents_one_file_summary
+                           ON documents (source_path) WHERE level = 'file'""")
+        conn.commit()
+    except Exception as e:  # noqa: BLE001 - existing duplicates: report, keep working
+        conn.rollback()
+        print(f"  warning: could not add the one-summary-per-file rule ({type(e).__name__}); "
+              "run python -m ingest --resummarize to rebuild summaries", file=sys.stderr)
 
 
 def _backfill_source_hash(conn):
@@ -303,6 +317,7 @@ def ingest_file(file_path, conn, force=False):
     # Use a transaction to delete existing chunks for the same source path and insert new ones
     with conn.transaction():
         with conn.cursor() as cur:
+            cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (file_path,))  # one writer per file
             # Prevent duplication by deleting existing records for this source path
             cur.execute("DELETE FROM documents WHERE source_path = %s", (file_path,))
             
@@ -391,6 +406,12 @@ def resummarize(conn, paths=None, redo=False):
         start = max(r[12] for r in rows) + 1
         with conn.transaction():
             with conn.cursor() as cur:
+                # One writer per file at a time (app upload catch-up and a CLI run could overlap)
+                cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (path,))
+                if not redo:
+                    cur.execute("SELECT 1 FROM documents WHERE source_path = %s AND level = 'file' LIMIT 1", (path,))
+                    if cur.fetchone():
+                        continue  # another process added it meanwhile
                 cur.execute("DELETE FROM documents WHERE source_path = %s AND level IN ('section', 'file')", (path,))
                 for n, (row, vector) in enumerate(zip(summary_rows, vectors)):
                     check = row["tag"]
