@@ -244,6 +244,7 @@ def _caption(image_bytes, path):
             text = (reply.choices[0].message.content or "").strip()
             if text:
                 _promote(name, model)
+                print(f"  described by {name}: {model}", file=sys.stderr)
                 return text, model
             _disabled_vision.add(model)  # answered with no text (e.g. ran out of tokens while reasoning)
             _warn(f"{name} model '{model}' returned an empty description; trying the next option")
