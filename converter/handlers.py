@@ -193,10 +193,15 @@ def _caption(image_bytes, path):
             attempts += 1
         try:
             client = OpenAI(base_url=base_url, api_key=key, max_retries=0, timeout=180)  # retries handled below
-            request = dict(model=model, temperature=0, max_tokens=200, messages=[{"role": "user", "content": [
+            # Reasoning models spend tokens "thinking" first: give them room, and ask for low effort
+            reasoning = bool(re.search(r"reason|think|nemotron", model))
+            request = dict(model=model, temperature=0, max_tokens=1500 if reasoning else 300,
+                           messages=[{"role": "user", "content": [
                 {"type": "text", "text": _CAPTION_PROMPT},
                 {"type": "image_url", "image_url": {"url": url}},
             ]}])
+            if reasoning and name == "openrouter":
+                request["extra_body"] = {"reasoning": {"effort": "low", "exclude": True}}
             try:
                 reply = client.chat.completions.create(**request)
             except RateLimitError as busy:
@@ -208,6 +213,8 @@ def _caption(image_bytes, path):
             if text:
                 _promote(name, model)
                 return text, model
+            _disabled_vision.add(model)  # answered with no text (e.g. ran out of tokens while reasoning)
+            _warn(f"{name} model '{model}' returned an empty description; trying the next option")
         except RateLimitError as e:
             detail = _error_detail(e)
             if "per-day" in detail or "per day" in detail.lower():
