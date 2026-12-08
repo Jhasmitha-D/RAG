@@ -135,6 +135,9 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
 
 - [ ] LLM client reads `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY` from `.env` (Groq in the cloud, LM Studio locally).
 - [ ] Latency: create the OpenAI client once and reuse it (not one per question).
+- [ ] Provider adapter: one OpenAI-compatible client for Groq, OpenRouter and LM Studio (base URL + key + model); provider quirks handled in one place.
+- [ ] Model registry (`models` table): provider, model id, capabilities (vision, JSON output, reasoning setting, context length, max output), cost tier (free/paid), allowed roles. Requests adapt to the model's capabilities (e.g. skip JSON mode or `reasoning_effort` where unsupported).
+- [ ] Test call before a model is enabled; on runtime errors fall back to the default model.
 - [ ] One call with a fixed system prompt, structured JSON output `{answer_sentences: [{text, chunk_ids}]}`, `temperature=0`, `max_tokens≈400`.
 - [ ] Verifier: NLI model (`deberta-v3-small` NLI or MiniLM NLI) scores each sentence against its cited chunks.
 - [ ] If groundedness is below the threshold: retry once with more context; otherwise return "low confidence."
@@ -151,6 +154,26 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
 - [ ] Latency: cache the health/diagnostics check for 30 s (`st.cache_data(ttl=30)`), not on every click.
 - [ ] Latency: cache the session and ingested-file lists; refresh only after an upload, delete or new chat.
 - [ ] Latency: put the chat area in `st.fragment` so chat interactions don't re-run the whole page.
+
+**Sign-in and roles (Sign in with Google, no passwords)**
+- [x] Interim fix: the sidebar no longer pre-fills the DB password (the eye icon could reveal it); blank = keep current.
+- [ ] Create a Google OAuth client (Google Cloud Console -> APIs & Services -> Credentials -> OAuth client ID, type Web application); add the redirect URL `http(s)://<host>/oauth2callback`.
+- [ ] Put the OAuth client id/secret and a random cookie secret in `.streamlit/secrets.toml` (git-ignored); sign-in with `st.login("google")`, email from `st.user.email`.
+- [ ] `ADMIN_EMAIL=jhasmitha29@gmail.com` in `.env`: permanent default admin, cannot be removed from the UI (no lock-out).
+- [ ] `admins` table: admins add/remove admin emails from the Admin page; signing in with a listed email gives admin rights automatically. The last admin can't be removed.
+- [ ] Optional sign-in allow-list (invited emails or a domain) so strangers can't use the free quota.
+- [ ] FastAPI verifies the Google ID token on every request and reads the email from the token, never from the browser.
+
+**Settings classification**
+- [ ] Secret (never shown in the UI, not even to admins): DB password, Supabase URL, Groq/OpenRouter keys, OAuth secrets. Stay in the VM's `.env`; optional write-only "replace key" field stores it encrypted in the DB with a master key from `.env`.
+- [ ] Admin-only: DB host/name, provider URLs, embedding model + dimension (changing it requires re-embedding), chunk size/overlap, default models, quotas, allowed-model list.
+- [ ] User-level (per user): answer model from the allowed list, answer length, number of sources (within limits), file filters, chat sessions.
+- [ ] Move non-secret settings from `settings.json` to a `settings` table (global + per-user rows) that the admin edits live, no restart. The app never writes `.env`.
+- [ ] Admin page: settings, admins, allowed models, per-user quotas, usage.
+
+**Users' own models (bring your own key)**
+- [ ] Shared default: the project's Groq/OpenRouter keys, free allowed models only, per-user daily quota.
+- [ ] A user may add their own Groq/OpenRouter key (stored encrypted, or session-only) and pick any model it allows, including paid ones (billed to them). Test call before saving; fall back to the default model on errors.
 
 ## Phase 9: Evaluation (`eval/`)
 
@@ -178,6 +201,7 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
   - [ ] Caddy reverse proxy with a domain; open ports 80/443 in both the OCI security list and the VM firewall (`iptables`).
 - [ ] Copy `.env` to the VM (never commit it): Supabase URL, Groq key, access key.
 - [ ] Add `OPENROUTER_API_KEY` and `VISION_PROVIDER=api` to the VM's `.env` (no LM Studio in the cloud).
+- [ ] Add `ADMIN_EMAIL`, a random `SECRETS_MASTER_KEY` (encrypts stored keys) and `.streamlit/secrets.toml` (Google OAuth) on the VM; add the VM's HTTPS address as an OAuth redirect URL.
 
 ## Phase 12: Deploy
 

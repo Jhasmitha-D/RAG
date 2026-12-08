@@ -371,7 +371,8 @@ with st.sidebar.expander("⚙️ System Configuration"):
         db_host = st.text_input("DB Host", value=current_settings["DB_HOST"])
         db_port = st.text_input("DB Port", value=current_settings["DB_PORT"])
         db_user = st.text_input("DB User", value=current_settings["DB_USER"])
-        db_password = st.text_input("DB Password", value=current_settings["DB_PASSWORD"], type="password")
+        # Never pre-fill the password: the eye icon would reveal it. Blank = keep the current one.
+        db_password = st.text_input("DB Password (leave blank to keep current)", value="", type="password")
         
         st.caption("📏 Chunking and Retrieval settings:")
         top_k = st.number_input("Top K Matches", value=int(current_settings["TOP_K"]), min_value=1)
@@ -392,7 +393,7 @@ with st.sidebar.expander("⚙️ System Configuration"):
                 "DB_HOST": db_host.strip(),
                 "DB_PORT": db_port.strip(),
                 "DB_USER": db_user.strip(),
-                "DB_PASSWORD": db_password,
+                "DB_PASSWORD": db_password or current_settings["DB_PASSWORD"],
                 "TOP_K": int(top_k),
                 "CHUNK_SIZE": int(chunk_size),
                 "CHUNK_OVERLAP": int(chunk_overlap),
