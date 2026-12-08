@@ -161,6 +161,14 @@ def _vision_providers():
     return [p for p in order if p[0] not in _disabled_vision and p[3] not in _disabled_vision]
 
 
+def _error_detail(e):
+    """OpenRouter hides the provider's real reason in body.error.metadata.raw: show it."""
+    body = getattr(e, "body", None) or {}
+    err = body.get("error", body) if isinstance(body, dict) else {}
+    raw = (err.get("metadata") or {}).get("raw") if isinstance(err, dict) else None
+    return f"{e} | {raw}" if raw else str(e)
+
+
 def _promote(name, model):
     """Put the model that just worked first, so the next image/frame uses it straight away."""
     global OPENROUTER_VISION_MODELS
@@ -178,10 +186,11 @@ def _caption(image_bytes, path):
     for name, base_url, key, model in _vision_providers():
         if name in _disabled_vision or model in _disabled_vision:  # disabled earlier in this loop
             continue
-        if attempts >= MAX_MODELS_PER_IMAGE:
-            _warn(f"tried {attempts} models for {os.path.basename(path)}; using OCR only")
-            break
-        attempts += 1
+        if name == "openrouter":  # only online attempts count: they use the daily free quota
+            if attempts >= MAX_MODELS_PER_IMAGE:
+                _warn(f"tried {attempts} online models for {os.path.basename(path)}; using OCR only")
+                break
+            attempts += 1
         try:
             client = OpenAI(base_url=base_url, api_key=key, max_retries=0, timeout=180)  # retries handled below
             request = dict(model=model, temperature=0, max_tokens=200, messages=[{"role": "user", "content": [
@@ -200,7 +209,7 @@ def _caption(image_bytes, path):
                 _promote(name, model)
                 return text, model
         except RateLimitError as e:
-            detail = str(e)
+            detail = _error_detail(e)
             if "per-day" in detail or "per day" in detail.lower():
                 _disabled_vision.add(name)  # account's daily free quota used up: stop using this provider
                 _warn(f"{name} daily limit reached; trying the next option")
