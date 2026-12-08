@@ -23,11 +23,11 @@ WHISPER_LOCAL_MODEL = os.getenv("WHISPER_LOCAL_MODEL", "small")
 VISION_MODEL = os.getenv("VISION_MODEL", "")  # LM Studio id of the vision model; empty = skip LM Studio
 VISION_PROVIDER = os.getenv("VISION_PROVIDER", "local")  # local = LM Studio first; api = OpenRouter first
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
-# Comma-separated, tried in order: free models get retired, so keep a backup in the list
+# Preferred models, tried first; every other free vision model OpenRouter offers right now is tried after them
 OPENROUTER_VISION_MODELS = [m.strip() for m in os.getenv(
-    "OPENROUTER_VISION_MODEL",
-    "google/gemma-4-26b-a4b-it:free,google/gemma-4-31b-it:free,nvidia/nemotron-3.5-super-vl:free").split(",")
-    if m.strip()]
+    "OPENROUTER_VISION_MODEL", "google/gemma-4-26b-a4b-it:free,google/gemma-4-31b-it:free").split(",") if m.strip()]
+OPENROUTER_DISCOVERY = os.getenv("OPENROUTER_VISION_DISCOVERY", "1") != "0"
+MAX_MODELS_PER_IMAGE = int(os.getenv("VISION_MAX_MODELS_PER_IMAGE", "4"))  # caps quota used on one bad image
 BUSY_RETRY_SECONDS = int(os.getenv("VISION_BUSY_RETRY_SECONDS", "15"))  # wait once when a free model is busy
 AUDIO_CHUNK_SECONDS = 1200  # 20-minute mp3 pieces stay far below Groq's upload size limit
 TRANSCRIPT_BLOCK_SECONDS = 60  # one Markdown heading (with timestamps) per ~minute of speech
@@ -127,14 +127,45 @@ _CAPTION_PROMPT = ("Describe this image in 2-4 sentences for a search index. "
 _disabled_vision = set()  # providers that failed with a quota/connection error during this run
 
 
+_discovered = None
+
+
+def _openrouter_models():
+    """Preferred models, then all free image-input models OpenRouter lists right now (fetched once per run)."""
+    global _discovered
+    if _discovered is None:
+        _discovered = []
+        if OPENROUTER_DISCOVERY:
+            try:
+                import json
+                import urllib.request
+                with urllib.request.urlopen(f"{OPENROUTER_BASE_URL}/models", timeout=20) as r:
+                    data = json.load(r)["data"]
+                found = [m["id"] for m in data if m["id"].endswith(":free")
+                         and "image" in m.get("architecture", {}).get("input_modalities", [])
+                         and "text" in m.get("architecture", {}).get("output_modalities", ["text"])]
+                # Reasoning models think before answering: slower, so they go last
+                _discovered = sorted(found, key=lambda m: bool(re.search(r"reason|think", m)))
+            except Exception as e:  # noqa: BLE001 - discovery is optional
+                _warn(f"could not fetch OpenRouter model list ({type(e).__name__}); using preferred models only")
+    return OPENROUTER_VISION_MODELS + [m for m in _discovered if m not in OPENROUTER_VISION_MODELS]
+
+
 def _vision_providers():
     """Ordered (name, base_url, api_key, model) to try: LM Studio and/or OpenRouter models."""
     import config
     local = [("lmstudio", config.LM_STUDIO_BASE_URL, "lm-studio", VISION_MODEL)] if VISION_MODEL else []
     key = os.getenv("OPENROUTER_API_KEY")
-    online = [("openrouter", OPENROUTER_BASE_URL, key, m) for m in OPENROUTER_VISION_MODELS] if key else []
+    online = [("openrouter", OPENROUTER_BASE_URL, key, m) for m in _openrouter_models()] if key else []
     order = online + local if VISION_PROVIDER == "api" else local + online
     return [p for p in order if p[0] not in _disabled_vision and p[3] not in _disabled_vision]
+
+
+def _promote(name, model):
+    """Put the model that just worked first, so the next image/frame uses it straight away."""
+    global OPENROUTER_VISION_MODELS
+    if name == "openrouter" and OPENROUTER_VISION_MODELS[:1] != [model]:
+        OPENROUTER_VISION_MODELS = [model] + [m for m in OPENROUTER_VISION_MODELS if m != model]
 
 
 def _caption(image_bytes, path):
@@ -143,9 +174,14 @@ def _caption(image_bytes, path):
     ext = os.path.splitext(path)[1].lower().lstrip(".")
     mime = "jpeg" if ext in ("jpg", "jpeg") else ext
     url = f"data:image/{mime};base64,{base64.b64encode(image_bytes).decode()}"
+    attempts = 0
     for name, base_url, key, model in _vision_providers():
         if name in _disabled_vision or model in _disabled_vision:  # disabled earlier in this loop
             continue
+        if attempts >= MAX_MODELS_PER_IMAGE:
+            _warn(f"tried {attempts} models for {os.path.basename(path)}; using OCR only")
+            break
+        attempts += 1
         try:
             client = OpenAI(base_url=base_url, api_key=key, max_retries=0, timeout=180)  # retries handled below
             request = dict(model=model, temperature=0, max_tokens=200, messages=[{"role": "user", "content": [
@@ -161,6 +197,7 @@ def _caption(image_bytes, path):
                 reply = client.chat.completions.create(**request)
             text = (reply.choices[0].message.content or "").strip()
             if text:
+                _promote(name, model)
                 return text, model
         except RateLimitError as e:
             detail = str(e)
