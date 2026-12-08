@@ -148,7 +148,31 @@ def ensure_schema(conn):
             for column in SCHEMA_COLUMNS:
                 cur.execute(f"ALTER TABLE documents ADD COLUMN IF NOT EXISTS {column}")
         conn.commit()
+        _backfill_source_hash(conn)
         _schema_checked = True
+
+
+def _backfill_source_hash(conn):
+    """Rows ingested before duplicate detection have no source_hash: read it from their Markdown front matter."""
+    from .chunking import split_front_matter
+    with conn.cursor() as cur:
+        cur.execute("SELECT DISTINCT source_path FROM documents WHERE source_hash IS NULL")
+        paths = [r[0] for r in cur.fetchall()]
+    filled = 0
+    for path in paths:
+        try:
+            with open(path, encoding="utf-8", errors="ignore") as f:
+                meta, _ = split_front_matter(f.read())
+            value = meta.get("hash") or file_hash(path)
+        except OSError:
+            continue  # file gone: nothing to compare against
+        with conn.cursor() as cur:
+            cur.execute("UPDATE documents SET source_hash = %s WHERE source_path = %s AND source_hash IS NULL",
+                        (value, path))
+        filled += 1
+    if filled:
+        conn.commit()
+        print(f"Filled in duplicate-check fingerprints for {filled} older file(s).", file=sys.stderr)
 
 
 def is_ingested(conn, file_path, content_hash):
