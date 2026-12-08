@@ -5,3 +5,5 @@ python-dotenv==1.2.4
 streamlit==1.68.0
 pymupdf==2.2
 rapidocr-onnxruntime==1.4.4
+markitdown[docx,pptx,xlsx]
+faster-whisper

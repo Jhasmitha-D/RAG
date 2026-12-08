@@ -70,17 +70,26 @@ From the current state of this repo to a hosted app. Tick each box as you go.
 
 ## Phase 3: Multimodal converter (`converter/`)
 
-- [ ] One handler per type, all returning Markdown + metadata:
-  - [ ] PDF: `pymupdf` text; RapidOCR fallback (reuse the existing code); keep page numbers.
-  - [ ] DOCX/PPTX/XLSX/HTML: `markitdown` or `python-docx`, `python-pptx`, `openpyxl`; spreadsheets as Markdown tables; slide numbers kept.
-  - [ ] Images: RapidOCR text + optional vision caption.
-  - [ ] Audio: faster-whisper with segment timestamps.
-  - [ ] Video: `ffmpeg -i in.mp4 -vn -ac 1 -ar 16000 out.wav`, then the audio handler; keep timestamps.
-  - [ ] Code: fenced block tagged with the language; split by function/class.
-- [ ] YAML front matter per file: `source`, `type`, `hash`, `pages`/`duration`, `converted_at`.
-- [ ] Skip files whose hash is unchanged; log failures and continue.
-- [ ] Parallel workers for documents; one worker at a time for Whisper.
-- [ ] Output to `data/markdown/`.
+Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|local] [--workers 4] [--force]`
+
+- [x] One handler per type, all returning Markdown + metadata (`converter/handlers.py`):
+  - [x] PDF: `pymupdf` text with a `## Page N` heading per page; RapidOCR for pages with no text.
+  - [x] DOCX/PPTX/XLSX/HTML/CSV: MarkItDown (chosen over separate libraries: same text accuracy, less code). Slides become `## Slide N`, sheets `## <sheet name>`.
+  - [x] Images: RapidOCR text + optional description from an LM Studio vision model (`VISION_MODEL` in `.env`).
+  - [x] Audio: Groq `whisper-large-v3-turbo` by default (decided), falls back to local faster-whisper `small` (int8) on errors/limits; one `## [hh:mm:ss - hh:mm:ss]` heading per ~minute.
+  - [x] Video: ffmpeg extracts mono 16 kHz audio (20-minute pieces), then the audio handler.
+  - [x] Code: fenced block tagged with the language; Python split into one section per top-level function/class.
+- [x] YAML front matter per file: `source`, `type`, `hash`, `pages`/`slides`/`duration_seconds`/`language`, `converted_at`.
+- [x] Skip files whose hash is unchanged (`data/markdown/.manifest.json`, saved after each file so stopped runs resume); log failures to `errors.log` and continue.
+- [x] Parallel workers for documents; images, audio and video one at a time.
+- [x] Output to `data/markdown/` (`a.pdf` -> `a.pdf.md`, sub-folders kept).
+- [x] Ingest now reads `data/markdown/` by default and strips the front matter; the app's upload converts first, then ingests, and accepts all supported types.
+- [x] Tested here on the samples: DOCX, PPTX, XLSX, MD, PY convert correctly; PDF/PNG/audio need the packages below (test on laptop).
+- [ ] Install on the laptop (venv active): `pip install "markitdown[docx,pptx,xlsx]" faster-whisper`, then pin versions in `requirements.txt`.
+- [ ] Install ffmpeg: `winget install Gyan.FFmpeg`, reopen the terminal, check `ffmpeg -version`.
+- [ ] Vision model: in LM Studio download Moondream (or Qwen2.5-VL-3B-Instruct if Moondream isn't listed), load it, put its model id in `.env` as `VISION_MODEL`.
+- [ ] Laptop test: `python -m converter samples` -> check `data/markdown/`; then add an audio and a video sample and re-run.
+- [ ] Clear old rows and rebuild: `TRUNCATE documents;` -> `python -m converter` -> `python -m ingest`.
 
 ## Phase 4: Ingest (`ingest/`, laptop)
 

@@ -7,6 +7,7 @@ import json
 from openai import OpenAI
 
 import config
+import converter
 import db
 import query
 
@@ -257,8 +258,8 @@ st.sidebar.header("📁 Document Management")
 
 # Multiple File Uploader
 uploaded_files = st.sidebar.file_uploader(
-    "Upload Files (.txt, .md, .pdf)",
-    type=["txt", "md", "pdf"],
+    "Upload documents, images, audio, video or code",
+    type=sorted(ext.lstrip(".") for exts in converter.TYPES.values() for ext in exts),
     accept_multiple_files=True,
     disabled=diag_status["db"] != "OK"
 )
@@ -285,10 +286,13 @@ if uploaded_files:
                     with open(save_path, "wb") as f:
                         f.write(file_bytes)
                     
+                    st.info(f"🔄 Converting '{uploaded_file.name}' to Markdown...")
+                    md_path = converter.convert_and_save(save_path, root=DATA_DIR)
+
                     st.info(f"⚡ Ingesting and embedding '{uploaded_file.name}'...")
                     with db.get_connection() as conn:
                         import ingest
-                        ingest.ingest_file(save_path, conn)
+                        ingest.ingest_file(md_path, conn)
                     
                     
                     st.success(f"✅ Ingested: {uploaded_file.name}")

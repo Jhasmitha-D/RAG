@@ -1,0 +1,283 @@
+"""One converter per file type. Each returns (markdown_body, extra_metadata).
+
+Heavy libraries are imported inside the functions, so a document batch never loads Whisper or OCR.
+"""
+import ast
+import base64
+import glob
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+from dotenv import load_dotenv
+
+load_dotenv()
+
+GROQ_BASE_URL = "https://api.groq.com/openai/v1"
+GROQ_WHISPER_MODEL = os.getenv("GROQ_WHISPER_MODEL", "whisper-large-v3-turbo")
+WHISPER_LOCAL_MODEL = os.getenv("WHISPER_LOCAL_MODEL", "small")
+VISION_MODEL = os.getenv("VISION_MODEL", "")  # LM Studio id of the vision model; empty = no captions
+AUDIO_CHUNK_SECONDS = 1200  # 20-minute mp3 pieces stay far below Groq's upload size limit
+TRANSCRIPT_BLOCK_SECONDS = 60  # one Markdown heading (with timestamps) per ~minute of speech
+
+
+def _warn(msg):
+    print(f"  warning: {msg}", file=sys.stderr)
+
+
+# ---------- text ----------
+
+def convert_text(path, **_):
+    with open(path, "r", encoding="utf-8", errors="ignore") as f:
+        return f.read(), {}
+
+
+# ---------- OCR (shared by PDF and images) ----------
+
+_ocr_engine = None
+
+
+def _ocr(image_bytes):
+    global _ocr_engine
+    if _ocr_engine is None:
+        from rapidocr_onnxruntime import RapidOCR
+        _ocr_engine = RapidOCR()
+    result, _ = _ocr_engine(image_bytes)
+    return "\n".join(line[1] for line in (result or []))
+
+
+# ---------- PDF ----------
+
+def convert_pdf(path, **_):
+    try:
+        import pymupdf as fitz
+    except ImportError:
+        import fitz
+    parts, ocr_pages = [], 0
+    with fitz.open(path) as doc:
+        for number, page in enumerate(doc, start=1):
+            text = page.get_text("text").strip()
+            if not text:  # scanned page: render at 2x and OCR it
+                pix = page.get_pixmap(matrix=fitz.Matrix(2, 2))
+                text = _ocr(pix.tobytes("png")).strip()
+                ocr_pages += 1
+            parts.append(f"## Page {number}\n\n{text}")
+        pages = len(doc)
+    return "\n\n".join(parts), {"pages": pages, "ocr_pages": ocr_pages}
+
+
+# ---------- DOCX / PPTX / XLSX / HTML / CSV ----------
+
+def convert_office(path, **_):
+    from markitdown import MarkItDown
+    result = MarkItDown().convert(path)
+    text = getattr(result, "markdown", None) or result.text_content
+    # Slides become headings, so each slide is its own chunk with its number
+    text = re.sub(r"^# ", "### ", text, flags=re.MULTILINE)  # keep the file name as the only H1
+    text, slides = re.subn(r"<!--\s*Slide number:\s*(\d+)\s*-->", r"## Slide \1", text)
+    extra = {"slides": slides} if slides else {}
+    return text, extra
+
+
+# ---------- images ----------
+
+def _caption(image_bytes, path):
+    if not VISION_MODEL:
+        return None
+    try:
+        from openai import OpenAI
+        import config
+        ext = os.path.splitext(path)[1].lower().lstrip(".")
+        mime = "jpeg" if ext in ("jpg", "jpeg") else ext
+        url = f"data:image/{mime};base64,{base64.b64encode(image_bytes).decode()}"
+        client = OpenAI(base_url=config.LM_STUDIO_BASE_URL, api_key="lm-studio")
+        reply = client.chat.completions.create(
+            model=VISION_MODEL,
+            temperature=0,
+            max_tokens=200,
+            messages=[{"role": "user", "content": [
+                {"type": "text", "text": "Describe this image in 2-4 sentences for a search index. "
+                                         "If it is a chart or diagram, say what it shows and name its labels."},
+                {"type": "image_url", "image_url": {"url": url}},
+            ]}],
+        )
+        return reply.choices[0].message.content.strip()
+    except Exception as e:  # noqa: BLE001 - captions are optional
+        _warn(f"no caption for {os.path.basename(path)} ({type(e).__name__}: {e})")
+        return None
+
+
+def convert_image(path, **_):
+    with open(path, "rb") as f:
+        data = f.read()
+    text = _ocr(data).strip()
+    caption = _caption(data, path)
+    parts = []
+    if caption:
+        parts.append(f"## Description\n\n{caption}")
+    parts.append("## Text in image (OCR)\n\n" + (text or "_No text found._"))
+    return "\n\n".join(parts), {"caption_model": VISION_MODEL if caption else None}
+
+
+# ---------- audio / video ----------
+
+def _ffmpeg():
+    exe = shutil.which("ffmpeg")
+    if not exe:
+        raise RuntimeError("ffmpeg not found on PATH. Install it (winget install Gyan.FFmpeg) and reopen the terminal.")
+    return exe
+
+
+def _audio_chunks(path, tmpdir):
+    """Extract mono 16 kHz speech audio as 20-minute mp3 pieces (works for audio and video files)."""
+    pattern = os.path.join(tmpdir, "part%03d.mp3")
+    subprocess.run(
+        [_ffmpeg(), "-hide_banner", "-loglevel", "error", "-y", "-i", path, "-vn",
+         "-ac", "1", "-ar", "16000", "-b:a", "32k",
+         "-f", "segment", "-segment_time", str(AUDIO_CHUNK_SECONDS), pattern],
+        check=True,
+    )
+    chunks = sorted(glob.glob(os.path.join(tmpdir, "part*.mp3")))
+    if not chunks:
+        raise RuntimeError("no audio track found")
+    return chunks
+
+
+def _field(obj, key):
+    return obj[key] if isinstance(obj, dict) else getattr(obj, key)
+
+
+def _transcribe_groq(chunks):
+    from openai import OpenAI
+    key = os.getenv("GROQ_API_KEY")
+    if not key:
+        raise RuntimeError("GROQ_API_KEY is not set in .env")
+    client = OpenAI(base_url=GROQ_BASE_URL, api_key=key, max_retries=2)
+    segments = []
+    for i, chunk in enumerate(chunks):
+        offset = i * AUDIO_CHUNK_SECONDS
+        with open(chunk, "rb") as f:
+            reply = client.audio.transcriptions.create(
+                file=f, model=GROQ_WHISPER_MODEL, response_format="verbose_json", temperature=0)
+        items = getattr(reply, "segments", None) or []
+        if not items and getattr(reply, "text", "").strip():
+            segments.append((offset, offset + AUDIO_CHUNK_SECONDS, reply.text))
+        for s in items:
+            segments.append((offset + _field(s, "start"), offset + _field(s, "end"), _field(s, "text")))
+    return segments, f"groq:{GROQ_WHISPER_MODEL}"
+
+
+_whisper = None
+
+
+def _transcribe_local(chunks):
+    global _whisper
+    if _whisper is None:
+        from faster_whisper import WhisperModel
+        _whisper = WhisperModel(WHISPER_LOCAL_MODEL, device="cpu", compute_type="int8")
+    segments = []
+    for i, chunk in enumerate(chunks):
+        offset = i * AUDIO_CHUNK_SECONDS
+        items, _ = _whisper.transcribe(chunk, vad_filter=True)
+        segments.extend((offset + s.start, offset + s.end, s.text) for s in items)
+    return segments, f"local:faster-whisper-{WHISPER_LOCAL_MODEL}"
+
+
+def _timestamp(seconds):
+    seconds = int(seconds)
+    return f"{seconds // 3600:02d}:{seconds % 3600 // 60:02d}:{seconds % 60:02d}"
+
+
+def _format_transcript(segments):
+    blocks, words, start = [], [], None
+    for seg_start, seg_end, text in segments:
+        if start is None:
+            start = seg_start
+        words.append(text.strip())
+        if seg_end - start >= TRANSCRIPT_BLOCK_SECONDS:
+            blocks.append((start, seg_end, " ".join(words)))
+            words, start = [], None
+    if words:
+        blocks.append((start, segments[-1][1], " ".join(words)))
+    return "\n\n".join(f"## [{_timestamp(a)} - {_timestamp(b)}]\n\n{t}" for a, b, t in blocks)
+
+
+def convert_audio(path, provider="api", **_):
+    tmpdir = tempfile.mkdtemp(prefix="rag_audio_")
+    try:
+        chunks = _audio_chunks(path, tmpdir)
+        if provider == "api":
+            try:
+                segments, engine = _transcribe_groq(chunks)
+            except Exception as e:  # noqa: BLE001 - rate limit, no key, network: fall back to local
+                _warn(f"Groq transcription failed ({type(e).__name__}: {e}); using local Whisper")
+                segments, engine = _transcribe_local(chunks)
+        else:
+            segments, engine = _transcribe_local(chunks)
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+    if not segments:
+        return "_No speech found._", {"duration_seconds": 0, "transcribed_with": engine}
+    body = _format_transcript(segments)
+    return body, {"duration_seconds": round(segments[-1][1]), "transcribed_with": engine}
+
+
+def convert_video(path, provider="api", **_):
+    return convert_audio(path, provider=provider)
+
+
+# ---------- code ----------
+
+LANGUAGES = {
+    ".py": "python", ".c": "c", ".h": "c", ".cpp": "cpp", ".hpp": "cpp", ".cc": "cpp", ".java": "java",
+    ".js": "javascript", ".jsx": "jsx", ".ts": "typescript", ".tsx": "tsx", ".go": "go", ".rs": "rust",
+    ".rb": "ruby", ".php": "php", ".cs": "csharp", ".kt": "kotlin", ".swift": "swift", ".sql": "sql",
+    ".sh": "bash", ".bat": "bat", ".ps1": "powershell",
+}
+
+
+def _fence(code, lang):
+    ticks = "`" * max(3, max((len(m) for m in re.findall(r"`+", code)), default=0) + 1)
+    return f"{ticks}{lang}\n{code.rstrip()}\n{ticks}"
+
+
+def _python_sections(source):
+    """Split a Python file into module header + one section per top-level function/class."""
+    tree = ast.parse(source)
+    lines = source.splitlines()
+    nodes = [n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))]
+    if not nodes:
+        return None
+    sections = []
+    first = min((n.decorator_list[0].lineno if n.decorator_list else n.lineno) for n in nodes)
+    header = "\n".join(lines[: first - 1]).strip()
+    if header:
+        sections.append(("Module header", header))
+    for n in nodes:
+        start = n.decorator_list[0].lineno if n.decorator_list else n.lineno
+        kind = "class" if isinstance(n, ast.ClassDef) else "function"
+        sections.append((f"{kind} `{n.name}` (lines {start}-{n.end_lineno})", "\n".join(lines[start - 1: n.end_lineno])))
+    tail = "\n".join(lines[max(n.end_lineno for n in nodes):]).strip()
+    if tail:
+        sections.append(("Module footer", tail))
+    return sections
+
+
+def convert_code(path, **_):
+    with open(path, "r", encoding="utf-8", errors="ignore") as f:
+        source = f.read()
+    ext = os.path.splitext(path)[1].lower()
+    lang = LANGUAGES.get(ext, "")
+    sections = None
+    if lang == "python":
+        try:
+            sections = _python_sections(source)
+        except SyntaxError:
+            sections = None
+    if not sections:
+        sections = [("Code", source)]
+    body = "\n\n".join(f"## {title}\n\n{_fence(code, lang)}" for title, code in sections)
+    return body, {"language": lang, "lines": source.count("\n") + 1}

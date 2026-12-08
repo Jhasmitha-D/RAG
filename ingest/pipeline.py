@@ -7,7 +7,7 @@ from pypdf import PdfReader
 import config
 import db
 
-DEFAULT_FOLDER = "data"
+DEFAULT_FOLDER = "data/markdown"  # output of: python -m converter
 SUPPORTED_EXTENSIONS = (".txt", ".md", ".pdf")
 
 def extract_text_via_ocr(file_path):
@@ -52,7 +52,13 @@ def extract_text(file_path):
     _, ext = os.path.splitext(file_path.lower())
     if ext in ('.txt', '.md'):
         with open(file_path, 'r', encoding='utf-8', errors='ignore') as f:
-            return f.read()
+            text = f.read()
+        # Drop the converter's YAML front matter so metadata isn't embedded as text
+        if text.startswith('---\n'):
+            end = text.find('\n---\n', 4)
+            if end != -1:
+                text = text[end + 5:]
+        return text
     elif ext == '.pdf':
         reader = PdfReader(file_path)
         text = []
@@ -180,7 +186,7 @@ def collect_files(paths):
     return sorted({os.path.normpath(f).replace(os.sep, "/") for f in files})
 
 def main():
-    """Usage: python -m ingest [file_or_folder ...]   (default: the data/ folder)"""
+    """Usage: python -m ingest [file_or_folder ...]   (default: data/markdown, created by python -m converter)"""
     db.init_db()
 
     files_to_ingest = collect_files(sys.argv[1:] or [DEFAULT_FOLDER])

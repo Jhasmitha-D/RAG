@@ -63,27 +63,35 @@ Run the startup script to check PostgreSQL and LM Studio services, create the `r
 - **Windows:** `start.bat`
 - **Unix:** `./start.sh`
 
-### 2. Ingest Documents
+### 2. Convert Files to Markdown
+Converts documents (PDF, DOCX, PPTX, XLSX, HTML, CSV, TXT, MD), images (OCR + optional description), audio and video (transcripts with timestamps) and code files in `data/` into `data/markdown/`:
+```bash
+python -m converter                          # everything in data/
+python -m converter lectures/ --provider local   # local Whisper instead of Groq
+```
+Unchanged files are skipped on re-runs; failures are logged to `data/markdown/errors.log`. Needs `ffmpeg` on PATH for audio/video.
+
+### 3. Ingest Documents
 Process the source files, chunk them, fetch embeddings, and save them in PostgreSQL:
 ```bash
-python -m ingest                 # everything in data/
+python -m ingest                 # everything in data/markdown/
 python -m ingest docs/ notes.md  # specific folders or files
 ```
 *Note: Ingestion is idempotent. Re-running the script clears previous chunks of the same files before re-inserting.*
 
-### 3. Query the RAG System (CLI)
+### 4. Query the RAG System (CLI)
 Ask questions based on your ingested documents:
 ```bash
 python query.py "Your question here"
 ```
 
-### 4. Run the Streamlit GUI
+### 5. Run the Streamlit GUI
 Start the graphical chat user interface (incorporating file uploaders, corpus search filters, dynamic settings editing, and session managers):
 ```bash
 streamlit run app.py
 ```
 
-### 5. Stop Services
+### 6. Stop Services
 Clean up background processes started by the startup script:
 - **Windows:** `stop.bat`
 - **Unix:** `./stop.sh`
