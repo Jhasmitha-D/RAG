@@ -113,6 +113,8 @@ def generate(texts):
             except Exception as e:  # noqa: BLE001 - try the next provider for whatever is left
                 _warn(f"{name} model '{model}' failed ({type(e).__name__}: {e})")
                 break
+            if not found:
+                _warn(f"{name} model '{model}' gave no usable tags for {len(part)} chunk(s); trying the next option")
             for j, i in enumerate(part):
                 if j in found and str(found[j].get("line", "")).strip():
                     results[i] = {"line": str(found[j]["line"]).strip(),
@@ -173,9 +175,12 @@ def _missing_facts(line, text):
     # Compare digit groups, so 3.38.22 in the source matches 3:38:22 in the tag
     source_digits = set(re.findall(r"\d+", source))
     missing = [n for n in _NUMBER.findall(line) if not set(re.findall(r"\d+", n)) <= source_digits]
-    words = _WORD.findall(line.translate(_HYPHENS))
-    for i, w in enumerate(words):
-        if (i > 0 and any(c.isupper() for c in w)) or any(c.isdigit() for c in w):
+    line = line.translate(_HYPHENS)
+    # Capitalised words that only start a sentence ("Key", "Finally", "Its") are not names
+    starts = {m.start(1) for m in re.finditer(r"(?:^|[.!?:;]\s+|\n\s*)([A-Za-z])", line)}
+    for m in _WORD.finditer(line):
+        w = m.group(0)
+        if (m.start() not in starts and any(c.isupper() for c in w)) or any(c.isdigit() for c in w):
             low = w.lower()
             variants = {low, low.rstrip("s"), low.replace("-", ""), low.replace("-", " ")}
             # whole words only, so a garbled name like "atsApp" doesn't match inside "WhatsApp"

@@ -77,7 +77,7 @@ def summarise_file(file_name, kind, pieces, tags):
             summary, model = _complete(_SECTION_PROMPT.format(file=file_name, section=section or file_name,
                                                               text=text[:MAX_INPUT_CHARS]), 300)
             if summary:
-                check = _checked(summary, model, f"{section}\n{text}")
+                check = _checked(summary, model, f"{file_name}\n{section}\n{text}")
                 rows.append({"level": "section", "section": section, "location": items[0][0]["location"],
                              "content": summary, "tag": check})
                 section_summaries.append(line + summary)
@@ -89,7 +89,7 @@ def summarise_file(file_name, kind, pieces, tags):
         overview, model = _complete(_FILE_PROMPT.format(file=file_name, kind=kind,
                                                         text="\n".join(section_summaries)[:MAX_INPUT_CHARS]), 400)
         if overview:
-            source = "\n".join(f"{p['section']}\n{p['content']}" for p in pieces)
+            source = file_name + "\n" + "\n".join(f"{p['section']}\n{p['content']}" for p in pieces)
             rows.append({"level": "file", "section": file_name, "location": "whole file",
                          "content": overview, "tag": _checked(overview, model, source)})
     kinds = [r["level"] for r in rows]

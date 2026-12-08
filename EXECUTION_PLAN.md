@@ -142,7 +142,9 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
 
 **Stage B: tags** / **Stage C: summaries and duplicates**
 - [x] Duplicates: a file is skipped when another path already holds the same **original** content (new `source_hash` column = the converter's hash of the original file; Markdown hashes differ because the front matter differs). `--force` ingests anyway. Summary of the run shows the duplicate count.
-- [ ] Laptop test: `python -m ingest --reset-all` then `python -m ingest`; ask "Summarise the Calvin cycle slides" in the app; copy one sample under a new name, convert and ingest it, and confirm it is reported as a duplicate. **Then Phase 4 is done.**
+- [x] Laptop test 1: duplicate detection worked (first file seen is kept, so the copy `notes_copy.md` was kept and the original skipped; remove test copies before ingesting). Older rows now get their fingerprint filled in automatically.
+- [x] Fixes from test 1: summaries' sentence-initial words ("Key", "Finally", "Its") were flagged as invented names: only capitals that don't start a sentence count as names now, and the file name counts as part of the file. A model reply with no usable tags now prints a warning (pondweed got 0 tags silently while Groq was at its per-minute limit). Trade-off: an invented name at the very start of a sentence isn't caught by the rules.
+- [ ] Laptop test 2: remove the copy, rebuild, `--retag` if any chunks are untagged, then ask "Summarise the Calvin cycle slides" in the app. **Then Phase 4 is done.**
 - [ ] Upload to Supabase in one transaction per file (delete old rows for that source first, as now).
 
 ## Phase 5: Database (Supabase)
