@@ -348,15 +348,28 @@ def collect_files(paths):
     # Same path style as the app's uploads (data/name.pdf) so database entries match
     return sorted({os.path.normpath(f).replace(os.sep, "/") for f in files})
 
-def resummarize(conn):
-    """Add summaries for files that have enough chunks but no file summary (e.g. a rate limit hit).
-    Built from the stored chunks and tags; returns the number of files fixed."""
+def resummarize(conn, paths=None, redo=False):
+    """Summaries from the stored chunks and tags (no re-embedding of chunks).
+    Default: only files that have enough chunks but no file summary (what a rate limit left out).
+    redo=True: regenerate for the given paths (patterns as for --reset), or for every file if paths is None.
+    Returns the number of files summarised."""
     from .summaries import FILE_MIN_CHUNKS, summarise_file
     with conn.cursor() as cur:
-        cur.execute("""SELECT source_path FROM documents GROUP BY source_path
-                       HAVING count(*) FILTER (WHERE COALESCE(level, 'chunk') = 'chunk') >= %s
-                          AND NOT bool_or(level = 'file')""", (FILE_MIN_CHUNKS,))
-        paths = [r[0] for r in cur.fetchall()]
+        if redo:
+            if paths:
+                found = set()
+                for pattern in _match_patterns(paths):
+                    cur.execute("SELECT DISTINCT source_path FROM documents WHERE source_path LIKE %s", (pattern,))
+                    found.update(r[0] for r in cur.fetchall())
+                paths = sorted(found)
+            else:
+                cur.execute("SELECT DISTINCT source_path FROM documents ORDER BY 1")
+                paths = [r[0] for r in cur.fetchall()]
+        else:
+            cur.execute("""SELECT source_path FROM documents GROUP BY source_path
+                           HAVING count(*) FILTER (WHERE COALESCE(level, 'chunk') = 'chunk') >= %s
+                              AND NOT bool_or(level = 'file')""", (FILE_MIN_CHUNKS,))
+            paths = [r[0] for r in cur.fetchall()]
     fixed = 0
     for path in paths:
         with conn.cursor() as cur:
@@ -365,12 +378,14 @@ def resummarize(conn):
                            FROM documents WHERE source_path = %s AND COALESCE(level, 'chunk') = 'chunk'
                            ORDER BY chunk_index""", (path,))
             rows = cur.fetchall()
+        if not rows:
+            continue
         pieces = [{"section": r[0] or "", "location": r[1] or "", "content": r[2]} for r in rows]
         tags = [{"line": r[3], "keywords": (r[4] or "").split("; "), "status": r[5], "model": r[6],
                  "confidence": r[7]} if r[3] else None for r in rows]
         original, file_type, content_hash, source_hash = rows[0][8], rows[0][9], rows[0][10], rows[0][11]
         summary_rows = summarise_file(os.path.basename(original or path), file_type, pieces, tags)
-        if not any(r["level"] == "file" for r in summary_rows):
+        if not summary_rows or (not redo and not any(r["level"] == "file" for r in summary_rows)):
             continue
         vectors = get_embeddings([f"{r['section']}\n{r['content']}" for r in summary_rows])
         start = max(r[12] for r in rows) + 1
@@ -438,6 +453,8 @@ def main():
     parser.add_argument("--provider", choices=["api", "local"], help="tags: api = Groq first (default), local = LM Studio first")
     parser.add_argument("--no-tags", action="store_true", help="skip tagging and summaries (faster; run --retag later)")
     parser.add_argument("--no-summaries", action="store_true", help="skip section/file summaries")
+    parser.add_argument("--resummarize", action="store_true",
+                        help="regenerate summaries for the given files/folders, or all files (no ingest)")
     parser.add_argument("--retag", action="store_true", help="tag untagged chunks and retry unverified tags (no ingest)")
     args = parser.parse_args()
 
@@ -457,6 +474,13 @@ def main():
             ensure_schema(conn)
             removed = delete_rows(conn, None if args.reset_all else args.paths)
         print(f"Removed {removed} chunk(s) from the database.")
+        return
+
+    if args.resummarize:
+        with db.get_connection() as conn:
+            ensure_schema(conn)
+            n = resummarize(conn, args.paths or None, redo=True)
+        print(f"Regenerated summaries for {n} file(s).")
         return
 
     if args.retag:
