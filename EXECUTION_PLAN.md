@@ -216,6 +216,14 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
 - [ ] Add `OPENROUTER_API_KEY` and `VISION_PROVIDER=api` to the VM's `.env` (no LM Studio in the cloud).
 - [ ] Add `ADMIN_EMAIL`, a random `SECRETS_MASTER_KEY` (encrypts stored keys) and `.streamlit/secrets.toml` (Google OAuth) on the VM; add the VM's HTTPS address as an OAuth redirect URL.
 
+**Embedding and helper models on the VM (nomic, reranker, NLI)**
+- [ ] Same embedding model everywhere: `nomic-ai/nomic-embed-text-v1.5` via `sentence-transformers`, **pinned to the same Hugging Face revision** (commit hash) on laptop and VM, set in `.env` as `EMBEDDING_MODEL` + `EMBEDDING_REVISION`.
+- [ ] Docker image installs the CPU build of PyTorch for arm64 plus `sentence-transformers` and `einops` (nomic needs `trust_remote_code=True`).
+- [ ] Persistent model cache: mount `~/models/hf` as the Hugging Face cache (`HF_HOME`) so models download once, not on every rebuild.
+- [ ] Pre-download on the VM: nomic, `bge-reranker-base`, the NLI model (one `python -c` warm-up, or the app's start-up).
+- [ ] Vector match check: embed the same test sentence on laptop and VM; cosine similarity must be ≥ 0.999. If not, versions differ: fix before ingesting from the VM.
+- [ ] Memory check with all three loaded (`docker stats`), before adding the vision model.
+
 **Self-hosted vision model on the VM (Qwen2.5-VL-3B, llama.cpp)**
 - [x] License check: Qwen2.5-VL-3B's licence allows research / non-commercial use; this project is non-commercial (confirmed by owner, 2026-12-08). If it ever becomes commercial, switch to Gemma 3 4B (same two-file GGUF setup).
 - [ ] Check RAM budget before starting: Qwen2.5-VL-3B Q4_K_M ~3-4 GB + app models (nomic, reranker, NLI) ~2-3 GB + OS; must stay under 12 GB (`free -h`).
