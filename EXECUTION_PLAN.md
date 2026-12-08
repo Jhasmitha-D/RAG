@@ -63,7 +63,10 @@ From the current state of this repo to a hosted app. Tick each box as you go.
 
 - [x] Speed-up 1 (**result: Vulkan is faster; kept Vulkan llama.cpp v2.86.1**; 3B model: 15.92 tok/s on Vulkan vs 6.32 tok/s on CPU, about 2.5× faster): in LM Studio, switch the runtime to the **Vulkan** llama.cpp backend (Runtime settings), load the 3B model with GPU offload on the Iris Xe, and compare tokens/second with the CPU backend. Keep whichever is faster.
 - [x] Speed-up 2: Groq account and API key created, stored as `GROQ_API_KEY` in `.env`; key tested (model list returned). Groq also offers `whisper-large-v3-turbo`, usable for fast audio/video transcription in `--provider api` mode.
-- [ ] Record Groq free-tier limits (Settings → Limits) for the chosen text model.
+- [x] Record Groq free-tier limits. No Llama text models on this account. Chosen:
+  - Answers: `openai/gpt-oss-20b` (primary) → `openai/gpt-oss-120b` → `qwen/qwen3.8-27b` (fallbacks on HTTP 429). Each: 30 req/min, 1K req/day, 8K tokens/min, 200K tokens/day; limits are per model, so about 600K tokens/day in total (roughly 300 questions/day at ~2K tokens each). Use `reasoning_effort="low"` on gpt-oss to save tokens.
+  - Transcription: `whisper-large-v3-turbo`: 20 req/min, 2K req/day, 7.2K audio-seconds/hour (2 h), 28.8K/day (8 h).
+  - Tagging via API: batch about 10 chunks per request to stay under 1K requests/day.
 
 ## Phase 3: Multimodal converter (`converter/`)
 
