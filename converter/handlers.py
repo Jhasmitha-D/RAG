@@ -48,7 +48,26 @@ def _ocr(image_bytes):
         from rapidocr_onnxruntime import RapidOCR
         _ocr_engine = RapidOCR()
     result, _ = _ocr_engine(image_bytes)
-    return "\n".join(line[1] for line in (result or []))
+    return clean_ocr(line[1] for line in (result or []))
+
+
+_JUNK_TOKEN = re.compile(r"^(?:(?=.*\d)[0-9a-fA-F|:_\-]{16,}"   # long hashes, IDs, tokens
+                         r"|(?=.*\d)(?=.*[a-f])[0-9a-f]{4,15})$")  # short hex fragments (c14f)
+
+
+def clean_ocr(lines):
+    """Drop OCR clutter from screenshots: hash-like strings, stray symbols, repeated lines."""
+    kept, previous = [], None
+    for line in lines:
+        words = [w for w in line.split() if not _JUNK_TOKEN.match(w)]
+        line = " ".join(words).strip()
+        if sum(ch.isalnum() for ch in line) < 3:  # single letters, icons read as text
+            continue
+        if line == previous:
+            continue
+        kept.append(line)
+        previous = line
+    return "\n".join(kept)
 
 
 # ---------- PDF ----------

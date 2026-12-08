@@ -93,7 +93,7 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
 - [x] Put the Qwen2.5-VL model id in `.env` as `VISION_MODEL` (`qwen2.5-vl-3b-instruct`).
 - [ ] Online vision provider: `VISION_PROVIDER=api|local`. `api` = OpenRouter `qwen/qwen2.5-vl-3b-instruct:free` (same model as local, so descriptions stay consistent). Fallback chain: OpenRouter -> LM Studio -> OCR only. Used for images and silent-video frames.
 - [x] Laptop test: `python -m converter samples`: all 10 samples converted (PDF, DOCX, PPTX, XLSX, MD, PY, PNG with Qwen-VL description, WhatsApp voice note via Groq, 9-minute silent video with 20 frame descriptions in ~12 min, about 36 s per frame).
-- [ ] Clean up OCR noise on screen recordings: drop hash-like / junk lines (long hex strings, single characters) from frame and image OCR.
+- [x] Clean up OCR noise (`clean_ocr` in `converter/handlers.py`): drops hash-like tokens (long hex strings, short hex fragments like `c14f`), lines with fewer than 3 letters/digits, and repeated lines. Applies to PDFs, images and video frames. Re-run with `python -m converter --force` to apply to files already converted.
 - [x] Converter skips a file when its Markdown already exists in `data/markdown/` with the same source hash (read from the front matter; manifest file removed). `--force` reconverts.
 - [x] Ingest skips a file when the database already holds that exact version (new `content_hash` column); changed files are replaced. `--force` re-ingests.
 - [x] Reset for one file, a set of files/folders, or everything: `python -m ingest --reset ...` / `--reset-all` (database), `python -m converter --reset ...` / `--reset-all` (Markdown); app sidebar **Reset data** does both.
