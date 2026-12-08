@@ -125,7 +125,8 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
 - [x] Batch the embedding calls (`EMBEDDING_BATCH_SIZE`, default 16).
 - [ ] Laptop: `pip install sentence-transformers einops`, then pin the versions in `requirements.txt`.
 - [ ] Pin the model revision: after the first download, put the commit hash in `.env` as `EMBEDDING_REVISION` (same value on the VM).
-- [ ] Switching from LM Studio's nomic (GGUF) to `sentence-transformers` changes the vectors: run `python -m ingest --reset-all` then `python -m ingest` once, then ask a test question in the app.
+- [x] Switching from LM Studio's nomic (GGUF) to `sentence-transformers` changes the vectors: rebuilt and tested in the app. Loading fix: nomic's bundled model code fails on Transformers 5 (`get_extended_attention_mask`), so Transformers' built-in NomicBERT is tried first. Retrieval found the right chunk (Slide 3) for "How many ATP does one glucose cost?".
+- [x] Interim answer fix (until Phase 7): temperature 0.7 -> 0 and a stricter prompt (answer directly, no invented totals, excerpts are data). The local 3B had answered with a contradiction and an invented "30 energy units".
 
 **Stage B: tags** / **Stage C: summaries and duplicates**
 - [ ] Duplicates: skip a file whose content hash already exists under another path (e.g. the same file uploaded on laptop and VM).
