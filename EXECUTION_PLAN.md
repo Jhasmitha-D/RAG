@@ -123,8 +123,8 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
 - [ ] **Summary layer:** section and file summaries, stored as chunks with `level = section | file`.
 - [x] **Embeddings:** `nomic-embed-text-v1.5` through `sentence-transformers` (`embeddings.py`, shared by ingest and search) on both laptop and VM, not the LM Studio GGUF version, so both sides produce the same vectors; `search_document:` / `search_query:` prefixes; `EMBEDDING_BACKEND=lmstudio` keeps the old route. Ingest and search no longer need LM Studio (the app's LM Studio check skips the embedding model).
 - [x] Batch the embedding calls (`EMBEDDING_BATCH_SIZE`, default 16).
-- [ ] Laptop: `pip install sentence-transformers einops`, then pin the versions in `requirements.txt`.
-- [ ] Pin the model revision: after the first download, put the commit hash in `.env` as `EMBEDDING_REVISION` (same value on the VM).
+- [x] Laptop: installed and pinned `sentence-transformers==6.3.0`, `transformers==5.27.0`, `torch==2.15.0`, `einops==0.8.2`.
+- [x] Pin the model revision: `EMBEDDING_REVISION=e9b6763023c676ca8431644204f50c2b100d9aab` in `.env` and `.env.example` (use the same value on the VM). **Stage A done.**
 - [x] Switching from LM Studio's nomic (GGUF) to `sentence-transformers` changes the vectors: rebuilt and tested in the app. Loading fix: nomic's bundled model code fails on Transformers 5 (`get_extended_attention_mask`), so Transformers' built-in NomicBERT is tried first. Retrieval found the right chunk (Slide 3) for "How many ATP does one glucose cost?".
 - [x] Interim answer fix (until Phase 7): temperature 0.7 -> 0 and a stricter prompt (answer directly, no invented totals, excerpts are data). The local 3B had answered with a contradiction and an invented "30 energy units".
 
