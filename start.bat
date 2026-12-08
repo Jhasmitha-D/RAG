@@ -45,21 +45,33 @@ if not "%errorlevel%"=="0" (
 
 :: 3. LM Studio (needed for chat answers until Phase 7, and as the vision / tag fallback)
 type nul > .rag_pids
-set "HTTP_CODE=000"
-for /f %%c in ('curl.exe -s -o NUL -w "%%{http_code}" http://localhost:1234/v1/models') do set "HTTP_CODE=%%c"
-if not "%HTTP_CODE%"=="200" (
-    where lms >nul 2>&1
-    if "!errorlevel!"=="0" (
-        echo LM Studio server is not running. Starting it...
-        powershell -NoProfile -Command "$p = Start-Process lms -ArgumentList 'server start' -PassThru -WindowStyle Hidden; '{0} {1}' -f $p.Id,$p.ProcessName | Out-File -Append -Encoding ascii .rag_pids"
-        timeout /t 5 >nul
-    ) else (
-        echo [WARNING] LM Studio is not running and its CLI ^(lms^) was not found.
-        echo           Chat answers need it until Phase 7: open LM Studio, start the local server and load the chat model.
-    )
-) else (
+set "LMS="
+where lms >nul 2>&1 && set "LMS=lms"
+if not defined LMS if exist "%USERPROFILE%\.lmstudio\bin\lms.exe" set "LMS=%USERPROFILE%\.lmstudio\bin\lms.exe"
+call :lmstudio_up
+if "%LM_UP%"=="1" (
     echo LM Studio is running. ^(Embeddings no longer need it.^)
+) else if defined LMS (
+    echo LM Studio server is not running. Starting it with "%LMS%"...
+    "%LMS%" server start
+    rem Wait up to 30 s for the server to answer
+    for /l %%i in (1,1,15) do (
+        call :lmstudio_up
+        if "!LM_UP!"=="1" goto :lm_ready
+        timeout /t 2 >nul
+    )
+    echo [WARNING] LM Studio did not answer within 30 s. Open LM Studio and check Developer -^> Local Server.
+    goto :lm_done
+) else (
+    echo [WARNING] LM Studio is not running and its command-line tool ^(lms^) was not found.
+    echo           Open LM Studio once and run: "%USERPROFILE%\.lmstudio\bin\lms.exe" bootstrap
+    echo           ^(or just start the server in LM Studio: Developer -^> Local Server^).
+    goto :lm_done
 )
+goto :lm_done
+:lm_ready
+echo LM Studio server started.
+:lm_done
 
 :: 4. Database and tables
 echo Setting up the database...
@@ -75,4 +87,11 @@ echo Starting the Streamlit app...
 powershell -NoProfile -Command "$p = Start-Process '%PY%' -ArgumentList '-m streamlit run app.py' -PassThru; '{0} {1}' -f $p.Id,$p.ProcessName | Out-File -Append -Encoding ascii .rag_pids"
 echo The app should open in your browser. Run stop.bat to close it.
 timeout /t 3 >nul
+exit /b 0
+
+:lmstudio_up
+set "LM_UP=0"
+set "HTTP_CODE=000"
+for /f %%c in ('curl.exe -s -o NUL -w "%%{http_code}" http://localhost:1234/v1/models') do set "HTTP_CODE=%%c"
+if "%HTTP_CODE%"=="200" set "LM_UP=1"
 exit /b 0

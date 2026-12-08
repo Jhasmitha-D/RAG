@@ -45,19 +45,19 @@ echo "PostgreSQL is running."
 
 # 3. LM Studio (chat answers until Phase 7; vision / tag fallback)
 : > .rag_pids
-HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:1234/v1/models || true)
-if [ "$HTTP_CODE" != "200" ]; then
-    if command -v lms >/dev/null 2>&1; then
-        echo "LM Studio server is not running. Starting it..."
-        lms server start >/dev/null 2>&1 &
-        echo "$! lms" >> .rag_pids
-        sleep 5
-    else
-        echo "[WARNING] LM Studio is not running and its CLI (lms) was not found."
-        echo "          Chat answers need it until Phase 7: open LM Studio, start the local server and load the chat model."
-    fi
-else
+LMS="$(command -v lms || true)"
+[ -z "$LMS" ] && [ -x "$HOME/.lmstudio/bin/lms" ] && LMS="$HOME/.lmstudio/bin/lms"
+lm_up() { [ "$(curl -s -o /dev/null -w "%{http_code}" http://localhost:1234/v1/models || true)" = "200" ]; }
+if lm_up; then
     echo "LM Studio is running. (Embeddings no longer need it.)"
+elif [ -n "$LMS" ]; then
+    echo "LM Studio server is not running. Starting it with $LMS..."
+    "$LMS" server start
+    for _ in $(seq 1 15); do lm_up && break; sleep 2; done
+    lm_up && echo "LM Studio server started." || echo "[WARNING] LM Studio did not answer within 30 s. Check Developer -> Local Server in LM Studio."
+else
+    echo "[WARNING] LM Studio is not running and its CLI (lms) was not found."
+    echo "          Open LM Studio once and run: ~/.lmstudio/bin/lms bootstrap (or start the server in LM Studio)."
 fi
 
 # 4. Database and tables
