@@ -67,7 +67,7 @@ From the current state of this repo to a hosted app. Tick each box as you go.
   - Answers: `openai/gpt-oss-20b` (primary) → `openai/gpt-oss-120b` → `qwen/qwen3.8-27b` (fallbacks on HTTP 429). Each: 30 req/min, 1K req/day, 8K tokens/min, 200K tokens/day; limits are per model, so about 600K tokens/day in total (roughly 300 questions/day at ~2K tokens each). Use `reasoning_effort="low"` on gpt-oss to save tokens.
   - Transcription: `whisper-large-v3-turbo`: 20 req/min, 2K req/day, 7.2K audio-seconds/hour (2 h), 28.8K/day (8 h).
   - Tagging via API: batch about 10 chunks per request to stay under 1K requests/day.
-- [ ] Online vision: create a free OpenRouter account and API key; store it as `OPENROUTER_API_KEY` in `.env`; record the free-model daily request limit for `qwen/qwen2.5-vl-3b-instruct:free`.
+- [x] Online vision: OpenRouter account and key created (`OPENROUTER_API_KEY` in `.env`). Free tier: **50 free-model requests/day** (about 2 silent videos + 10 images); $5 key budget unused by free models. Fixed an invalid `.env` line 5 (commented out).
 
 ## Phase 3: Multimodal converter (`converter/`)
 
@@ -91,7 +91,8 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
 - [x] Install ffmpeg (`winget install Gyan.FFmpeg`, ffmpeg 9.1).
 - [x] Vision model: Moondream2 (ggml-org GGUF) failed in LM Studio ("Failed to tokenize prompt", non-standard chat template) and was deleted. Using **Qwen2.5-VL-3B-Instruct (Q8)**, which works in chat.
 - [x] Put the Qwen2.5-VL model id in `.env` as `VISION_MODEL` (`qwen2.5-vl-3b-instruct`).
-- [ ] Online vision provider: `VISION_PROVIDER=api|local`. `api` = OpenRouter `qwen/qwen2.5-vl-3b-instruct:free` (same model as local, so descriptions stay consistent). Fallback chain: OpenRouter -> LM Studio -> OCR only. Used for images and silent-video frames.
+- [x] Online vision provider: `VISION_PROVIDER=local` (laptop: LM Studio -> OpenRouter -> OCR only) or `api` (cloud VM: OpenRouter -> LM Studio -> OCR only), model `qwen/qwen2.5-vl-3b-instruct:free`. A provider that hits its limit or is offline is skipped for the rest of the run. The model used is recorded in the front matter. Fallback order tested with a stubbed API.
+- [ ] Laptop check: with LM Studio closed, convert one image and confirm `caption_model: "qwen/qwen2.5-vl-3b-instruct:free"`.
 - [x] Laptop test: `python -m converter samples`: all 10 samples converted (PDF, DOCX, PPTX, XLSX, MD, PY, PNG with Qwen-VL description, WhatsApp voice note via Groq, 9-minute silent video with 20 frame descriptions in ~12 min, about 36 s per frame).
 - [x] Clean up OCR noise (`clean_ocr` in `converter/handlers.py`): drops hash-like tokens (long hex strings, short hex fragments like `c14f`), lines with fewer than 3 letters/digits, and repeated lines. Applies to PDFs, images and video frames. Re-run with `python -m converter --force` to apply to files already converted.
 - [x] Converter skips a file when its Markdown already exists in `data/markdown/` with the same source hash (read from the front matter; manifest file removed). `--force` reconverts.

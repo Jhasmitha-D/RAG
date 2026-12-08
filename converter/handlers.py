@@ -19,7 +19,10 @@ load_dotenv()
 GROQ_BASE_URL = "https://api.groq.com/openai/v1"
 GROQ_WHISPER_MODEL = os.getenv("GROQ_WHISPER_MODEL", "whisper-large-v3-turbo")
 WHISPER_LOCAL_MODEL = os.getenv("WHISPER_LOCAL_MODEL", "small")
-VISION_MODEL = os.getenv("VISION_MODEL", "")  # LM Studio id of the vision model; empty = no captions
+VISION_MODEL = os.getenv("VISION_MODEL", "")  # LM Studio id of the vision model; empty = skip LM Studio
+VISION_PROVIDER = os.getenv("VISION_PROVIDER", "local")  # local = LM Studio first; api = OpenRouter first
+OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
+OPENROUTER_VISION_MODEL = os.getenv("OPENROUTER_VISION_MODEL", "qwen/qwen2.5-vl-3b-instruct:free")
 AUDIO_CHUNK_SECONDS = 1200  # 20-minute mp3 pieces stay far below Groq's upload size limit
 TRANSCRIPT_BLOCK_SECONDS = 60  # one Markdown heading (with timestamps) per ~minute of speech
 VIDEO_FRAMES = os.getenv("VIDEO_FRAMES", "auto")  # auto = describe frames only for silent videos; always; never
@@ -105,42 +108,58 @@ def convert_office(path, **_):
 
 # ---------- images ----------
 
+_CAPTION_PROMPT = ("Describe this image in 2-4 sentences for a search index. "
+                   "If it is a chart or diagram, say what it shows and name its labels.")
+_disabled_vision = set()  # providers that failed with a quota/connection error during this run
+
+
+def _vision_providers():
+    """Ordered (name, base_url, api_key, model) to try: LM Studio and/or OpenRouter."""
+    import config
+    local = ("lmstudio", config.LM_STUDIO_BASE_URL, "lm-studio", VISION_MODEL) if VISION_MODEL else None
+    key = os.getenv("OPENROUTER_API_KEY")
+    online = ("openrouter", OPENROUTER_BASE_URL, key, OPENROUTER_VISION_MODEL) if key else None
+    order = [online, local] if VISION_PROVIDER == "api" else [local, online]
+    return [p for p in order if p and p[0] not in _disabled_vision]
+
+
 def _caption(image_bytes, path):
-    if not VISION_MODEL:
-        return None
-    try:
-        from openai import OpenAI
-        import config
-        ext = os.path.splitext(path)[1].lower().lstrip(".")
-        mime = "jpeg" if ext in ("jpg", "jpeg") else ext
-        url = f"data:image/{mime};base64,{base64.b64encode(image_bytes).decode()}"
-        client = OpenAI(base_url=config.LM_STUDIO_BASE_URL, api_key="lm-studio")
-        reply = client.chat.completions.create(
-            model=VISION_MODEL,
-            temperature=0,
-            max_tokens=200,
-            messages=[{"role": "user", "content": [
-                {"type": "text", "text": "Describe this image in 2-4 sentences for a search index. "
-                                         "If it is a chart or diagram, say what it shows and name its labels."},
-                {"type": "image_url", "image_url": {"url": url}},
-            ]}],
-        )
-        return reply.choices[0].message.content.strip()
-    except Exception as e:  # noqa: BLE001 - captions are optional
-        _warn(f"no caption for {os.path.basename(path)} ({type(e).__name__}: {e})")
-        return None
+    """Return (description, model) or (None, None). Falls back provider by provider, then to OCR only."""
+    from openai import OpenAI, APIConnectionError, RateLimitError
+    ext = os.path.splitext(path)[1].lower().lstrip(".")
+    mime = "jpeg" if ext in ("jpg", "jpeg") else ext
+    url = f"data:image/{mime};base64,{base64.b64encode(image_bytes).decode()}"
+    for name, base_url, key, model in _vision_providers():
+        try:
+            client = OpenAI(base_url=base_url, api_key=key, max_retries=1, timeout=180)
+            reply = client.chat.completions.create(
+                model=model, temperature=0, max_tokens=200,
+                messages=[{"role": "user", "content": [
+                    {"type": "text", "text": _CAPTION_PROMPT},
+                    {"type": "image_url", "image_url": {"url": url}},
+                ]}],
+            )
+            text = (reply.choices[0].message.content or "").strip()
+            if text:
+                return text, model
+        except (RateLimitError, APIConnectionError) as e:
+            _disabled_vision.add(name)  # daily limit hit or LM Studio not running: stop trying it this run
+            _warn(f"{name} vision unavailable ({type(e).__name__}); trying the next option")
+        except Exception as e:  # noqa: BLE001 - one bad image must not stop the batch
+            _warn(f"{name} could not describe {os.path.basename(path)} ({type(e).__name__}: {e})")
+    return None, None
 
 
 def convert_image(path, **_):
     with open(path, "rb") as f:
         data = f.read()
     text = _ocr(data).strip()
-    caption = _caption(data, path)
+    caption, model = _caption(data, path)
     parts = []
     if caption:
         parts.append(f"## Description\n\n{caption}")
     parts.append("## Text in image (OCR)\n\n" + (text or "_No text found._"))
-    return "\n\n".join(parts), {"caption_model": VISION_MODEL if caption else None}
+    return "\n\n".join(parts), {"caption_model": model}
 
 
 # ---------- audio / video ----------
@@ -276,7 +295,7 @@ def _describe_frames(path, duration):
     step = max(10.0, duration / MAX_VIDEO_FRAMES)
     times = [t for t in (step / 2 + i * step for i in range(MAX_VIDEO_FRAMES)) if t < duration]
     tmpdir = tempfile.mkdtemp(prefix="rag_frames_")
-    sections = []
+    sections, models = [], set()
     try:
         for t in times:
             frame = os.path.join(tmpdir, f"{int(t)}.png")
@@ -286,7 +305,9 @@ def _describe_frames(path, duration):
                 continue
             with open(frame, "rb") as f:
                 data = f.read()
-            caption = _caption(data, frame)
+            caption, model = _caption(data, frame)
+            if model:
+                models.add(model)
             text = _ocr(data).strip()
             parts = [caption] if caption else []
             if text:
@@ -295,7 +316,7 @@ def _describe_frames(path, duration):
                 sections.append(f"## [{_timestamp(t)}] Frame\n\n" + "\n\n".join(parts))
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
-    return "\n\n".join(sections), len(sections)
+    return "\n\n".join(sections), len(sections), sorted(models)
 
 
 def convert_video(path, provider="api", **_):
@@ -305,10 +326,11 @@ def convert_video(path, provider="api", **_):
     else:
         body, extra = "", {"duration_seconds": round(_duration(path)), "audio": False}
     if VIDEO_FRAMES == "always" or (VIDEO_FRAMES == "auto" and not has_audio):
-        frames, count = _describe_frames(path, _duration(path))
+        frames, count, models = _describe_frames(path, _duration(path))
         if frames:
             body = (body + "\n\n" + frames).strip() if body else frames
         extra["frames_described"] = count
+        extra["caption_models"] = models
     return body or "_No speech or readable frames found._", extra
 
 
