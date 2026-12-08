@@ -58,11 +58,19 @@ _JUNK_TOKEN = re.compile(r"^(?:(?=.*\d)[0-9a-fA-F|:_\-]{16,}"   # long hashes, I
                          r"|(?=.*\d)(?=.*[a-f])[0-9a-f]{4,15})$")  # short hex fragments (c14f)
 
 
+_HEX_RUN = re.compile(r"(?=[0-9a-fA-F]*\d)[0-9a-fA-F]{12,}")
+
+
 def clean_ocr(lines):
     """Drop OCR clutter from screenshots: hash-like strings, stray symbols, repeated lines."""
     kept, previous = [], None
     for line in lines:
-        words = [w for w in line.split() if not _JUNK_TOKEN.match(w)]
+        words = []
+        for w in line.split():
+            w = _HEX_RUN.sub("", w)            # hash glued to text: 2|2c81...b3mukesh@x.com
+            w = re.sub(r"^\d\|", "", w).strip("|.")  # leftover "2|" prefixes and ".." tails
+            if w and not _JUNK_TOKEN.match(w):
+                words.append(w)
         line = " ".join(words).strip()
         if sum(ch.isalnum() for ch in line) < 3:  # single letters, icons read as text
             continue

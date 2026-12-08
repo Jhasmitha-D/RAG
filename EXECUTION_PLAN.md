@@ -92,14 +92,16 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
 - [x] Vision model: Moondream2 (ggml-org GGUF) failed in LM Studio ("Failed to tokenize prompt", non-standard chat template) and was deleted. Using **Qwen2.5-VL-3B-Instruct (Q8)**, which works in chat.
 - [x] Put the Qwen2.5-VL model id in `.env` as `VISION_MODEL` (`qwen2.5-vl-3b-instruct`).
 - [x] Online vision provider: `VISION_PROVIDER=local` (laptop: LM Studio -> OpenRouter -> OCR only) or `api` (cloud VM: OpenRouter -> LM Studio -> OCR only), model `qwen/qwen2.5-vl-3b-instruct:free`. A provider that hits its limit or is offline is skipped for the rest of the run. The model used is recorded in the front matter. Fallback order tested with a stubbed API.
-- [ ] Laptop check: with LM Studio closed, convert one image and confirm `caption_model: "qwen/qwen2.5-vl-3b-instruct:free"`.
+- [ ] Laptop check (online vision): with LM Studio closed, convert one image and confirm `caption_model: "qwen/qwen2.5-vl-3b-instruct:free"`.
 - [x] Laptop test: `python -m converter samples`: all 10 samples converted (PDF, DOCX, PPTX, XLSX, MD, PY, PNG with Qwen-VL description, WhatsApp voice note via Groq, 9-minute silent video with 20 frame descriptions in ~12 min, about 36 s per frame).
 - [x] Clean up OCR noise (`clean_ocr` in `converter/handlers.py`): drops hash-like tokens (long hex strings, short hex fragments like `c14f`), lines with fewer than 3 letters/digits, and repeated lines. Applies to PDFs, images and video frames. Re-run with `python -m converter --force` to apply to files already converted.
 - [x] Converter skips a file when its Markdown already exists in `data/markdown/` with the same source hash (read from the front matter; manifest file removed). `--force` reconverts.
 - [x] Ingest skips a file when the database already holds that exact version (new `content_hash` column); changed files are replaced. `--force` re-ingests.
 - [x] Reset for one file, a set of files/folders, or everything: `python -m ingest --reset ...` / `--reset-all` (database), `python -m converter --reset ...` / `--reset-all` (Markdown); app sidebar **Reset data** does both.
 - [x] Deleted the old test PDFs from `data/` (two novels, ARES-BG.pdf, brief.pdf); `samples/` is the test corpus for now.
-- [ ] Clear old rows and rebuild: `python -m ingest --reset-all` -> `python -m converter samples --force` -> `python -m ingest`.
+- [x] Clear old rows and rebuild: `python -m ingest --reset-all` -> `python -m converter samples --force` -> `python -m ingest`. Verified empty before re-ingest (0 chunks, no novel data); all 10 samples converted and ingested.
+- [x] OCR clean-up, round 2: also strips hashes glued to text (`2|2c81...b3mukesh@...` -> `mukesh@...`), `2|` prefixes and `..` tails (about 20 noisy lines left in the video output).
+- [ ] Optional: re-run `python -m converter samples\OD-Pass_demo_edited.mp4 --force` then `python -m ingest` to apply round 2 to the video (~12 min).
 
 ## Phase 4: Ingest (`ingest/`, laptop)
 
