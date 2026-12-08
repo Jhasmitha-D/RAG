@@ -9,10 +9,11 @@ From the current state of this repo to a hosted app. Tick each box as you go.
 | Large batches: conversion, tags, summaries, embeddings, upload | Laptop (LM Studio + Groq) |
 | Hosted uploads: conversion, tags (Groq), embeddings, upload | Oracle VM |
 | Database (Postgres + pgvector) | Supabase |
-| API (FastAPI) + UI (Streamlit) + query embedding + reranker + NLI verifier | Oracle Always Free VM (ARM, 2 OCPU / 12 GB) |
+| API (FastAPI) + UI (Streamlit) + query embedding + reranker | Oracle Always Free VM (ARM, 2 OCPU / 12 GB) |
 | Image / silent-video descriptions | Laptop: LM Studio Qwen2.5-VL; VM: self-hosted Qwen2.5-VL (llama.cpp) -> OpenRouter free models -> OCR only |
 | Transcription | Groq Whisper (fallback: local faster-whisper) |
 | Answer generation | Groq (OpenAI-compatible API) |
+| Answer checking | A different Groq model as judge (cross-model) + fact rules |
 
 **Documents are shared:** every signed-in user searches the same corpus (non-commercial project). **Original files are never downloadable through the UI or API**: answers show cited excerpts, page/slide/timestamp and descriptions only.
 
@@ -46,7 +47,7 @@ From the current state of this repo to a hosted app. Tick each box as you go.
   converter/   # file -> Markdown
   ingest/      # chunk, tag, summarise, embed, upload
   retrieval/   # hybrid search, rerank, router
-  agents/      # answer + verifier loop
+  agents/      # answer + judge loop
   explain/     # highlights, confidence scores
   api/         # FastAPI
   ui/          # Streamlit (calls the API)
@@ -69,7 +70,7 @@ From the current state of this repo to a hosted app. Tick each box as you go.
 - [x] Speed-up 1 (**result: Vulkan is faster; kept Vulkan llama.cpp v2.86.1**; 3B model: 15.92 tok/s on Vulkan vs 6.32 tok/s on CPU, about 2.5× faster): in LM Studio, switch the runtime to the **Vulkan** llama.cpp backend (Runtime settings), load the 3B model with GPU offload on the Iris Xe, and compare tokens/second with the CPU backend. Keep whichever is faster.
 - [x] Speed-up 2: Groq account and API key created, stored as `GROQ_API_KEY` in `.env`; key tested (model list returned). Groq also offers `whisper-large-v3-turbo`, usable for fast audio/video transcription in `--provider api` mode.
 - [x] Record Groq free-tier limits. No Llama text models on this account. Chosen:
-  - Answers: `openai/gpt-oss-20b` (primary) → `openai/gpt-oss-120b` → `qwen/qwen3.8-27b` (fallbacks on HTTP 429). Each: 30 req/min, 1K req/day, 8K tokens/min, 200K tokens/day; limits are per model, so about 600K tokens/day in total (roughly 300 questions/day at ~2K tokens each). Use `reasoning_effort="low"` on gpt-oss to save tokens.
+  - Answers: `openai/gpt-oss-20b` (primary) → `openai/gpt-oss-120b` → `qwen/qwen3.8-27b` (fallbacks on HTTP 429). Each: 30 req/min, 1K req/day, 8K tokens/min, 200K tokens/day; limits are per model, so about 600K tokens/day in total (roughly 300 questions/day at ~2K tokens each; about 150/day once every answer is also checked by a judge model, Phase 7). Use `reasoning_effort="low"` on gpt-oss to save tokens.
   - Transcription: `whisper-large-v3-turbo`: 20 req/min, 2K req/day, 7.2K audio-seconds/hour (2 h), 28.8K/day (8 h).
   - Tagging via API: batch about 10 chunks per request to stay under 1K requests/day.
 - [x] Online vision: OpenRouter account and key created (`OPENROUTER_API_KEY` in `.env`). Free tier: **50 free-model requests per UTC day** (resets 05:30 IST; about 2 silent videos + 10 images), **20 requests/minute**; 1,000/day after buying about $10 of credits (one-time, all-time total); 429 when exceeded; 402 if the balance goes negative. $5 key budget unused by free models. Fixed an invalid `.env` line 5 (commented out).
@@ -117,13 +118,16 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
 **Stage A: chunks and embeddings**
 - [x] Chunk on Markdown headings, then by size (`ingest/chunking.py`; keeps the word-boundary logic; ignores `#` inside code blocks). Samples: 84 chunks from 10 files.
 - [x] Store per chunk: original source, file type, heading path (`section`), page/slide/timestamp/sheet/function (`location`), chunk index, `level='chunk'` (new columns added automatically). The heading path is embedded with the chunk and shown to the answer model.
-- [x] **Tags** (`ingest/tagging.py`, decided 2026-12-08): per chunk, one plain line (8-20 words, shown in answers, checked by NLI) **plus 3-5 keywords** (for keyword search; kept only if they really occur in the chunk). One request per 10 chunks on Groq, 4 on the local 3B.
+- [x] **Tags** (`ingest/tagging.py`, decided 2026-12-08): per chunk, one plain line (8-20 words, shown in answers, fact-checked by rules) **plus 3-5 keywords** (for keyword search; kept only if they really occur in the chunk). One request per 10 chunks on Groq, 4 on the local 3B.
 - [x] `--provider api|local` (`INGEST_PROVIDER`, default **api on the laptop too**, decided 2026-12-08): `api` = Groq `gpt-oss-20b` -> `gpt-oss-120b` -> `qwen3.8-27b` -> LM Studio; `local` = LM Studio first. Rate-limited or retired models are skipped for the run. If nothing answers, chunks are stored **untagged** (`tagged=false`); `python -m ingest --retag` tags them later (the VM's background job will call the same function). `--no-tags` skips tagging.
-- [x] **Validate tags:** NLI (`cross-encoder/nli-deberta-v3-small`, entailment >= 0.5) + embedding similarity of tag and chunk (>= 0.5) + format rules (4-30 words, not "This excerpt..."); confidence = 0.6 x entailment + 0.4 x similarity; failed tags regenerated once, else stored as `unverified`. Columns: `tag, tag_keywords, tag_confidence, tag_status, tag_model, tagged`. Tested with stubbed models.
+- [x] **Validate tags** (first version): NLI (`cross-encoder/nli-deberta-v3-small`) + embedding similarity + format rules; failed tags regenerated once, else stored as `unverified`. Columns: `tag, tag_keywords, tag_confidence, tag_status, tag_model, tagged`. Tested with stubbed models.
 - [x] Laptop test: rebuilt with tags. 6 random tags checked: all verified (confidence 0.79-0.95), keywords all real terms from the chunks; Groq fell back from gpt-oss-20b to gpt-oss-120b and qwen3.8-27b during the run (per-minute token limit), as designed.
 - [x] First full count: 65 verified / 19 unverified (77%). Cause of most failures: the tagger and checker saw only the chunk body, not its heading path, so correct tags naming a slide title (e.g. "RuBisCO" on Slide 4) looked invented. Fixed: both now get heading path + chunk; `--retag` also retries unverified tags and keeps the better one.
 - [x] Re-ran `python -m ingest --retag`: **72 verified / 12 unverified (86%)**, up from 77%. Remaining: 10 noisy video-frame OCR chunks (expected; some tags also break the "The excerpt..." format rule), 1 spreadsheet chunk, and the chemical equation in the notes (correct tag, but NLI can't match `6 CO2 + 6 H2O -> C6H12O6` to words). Left as is: unverified tags are kept with their lower confidence and get less weight in ranking (Phase 6).
-- [ ] Known weakness: the NLI check can pass a tag that blends two facts into a slightly wrong claim (e.g. "chlorophyll ... produce oxygen for food chains" on Page 1). Measure this in the Phase 9 hand-check of 50 tags; if frequent, raise `TAG_MIN_ENTAILMENT` or check each clause separately.
+- [x] Finding: the small NLI checker was weaker than the Groq models it judged: it rejected correct tags (formulas, slide titles) and passed the one real error (a blended claim on Page 1, 0.95).
+- [x] **Tag checks, version 2** (decided 2026-12-08): **rules for every tag** (format; every number and every name/term in the tag must occur in the chunk or its heading; keywords must occur in the chunk) **+ NLI only for tags written by the local 3B model**. Embedding similarity only feeds the confidence score. Tested: correct tags pass (RuBisCO slide, the formula), invented numbers and names are caught ("30 ATP", "Robotics Expo 2026").
+- [ ] Rebuild once so all tags use the new checks: `python -m ingest --reset-all` then `python -m ingest`; record the verified count.
+- [ ] Known weakness: rules can't catch a tag that blends two true facts into a wrong claim (Page 1). Measure how often in the Phase 9 hand-check of 50 tags.
 - [ ] **Summary layer:** section and file summaries, stored as chunks with `level = section | file`.
 - [x] **Embeddings:** `nomic-embed-text-v1.5` through `sentence-transformers` (`embeddings.py`, shared by ingest and search) on both laptop and VM, not the LM Studio GGUF version, so both sides produce the same vectors; `search_document:` / `search_query:` prefixes; `EMBEDDING_BACKEND=lmstudio` keeps the old route. Ingest and search no longer need LM Studio (the app's LM Studio check skips the embedding model).
 - [x] Batch the embedding calls (`EMBEDDING_BATCH_SIZE`, default 16).
@@ -167,9 +171,11 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
 - [ ] Test call before a model is enabled; on runtime errors fall back to the default model.
 - [ ] Daily model check: list each provider's models; mark retired ones (404) unavailable and tell the admin, as happened with OpenRouter's free Qwen2.5-VL.
 - [ ] One call with a fixed system prompt, structured JSON output `{answer_sentences: [{text, chunk_ids}]}`, `temperature=0`; output budget from the model registry (about 400 tokens of answer, more for reasoning models like gpt-oss, with `reasoning_effort="low"`; empty replies fall back to the next model).
-- [ ] Verifier: NLI model (`deberta-v3-small` NLI or MiniLM NLI) scores each sentence against its cited chunks.
-- [ ] If groundedness is below the threshold: retry once with more context; otherwise return "low confidence."
-- [ ] Explainability output: source highlights, page/slide/timestamp, rerank score, tag confidence, per-sentence and overall confidence.
+- [ ] Answer checks, rules (every answer, free): every number, name and term in an answer sentence must occur in the excerpts it cites; every sentence must cite at least one excerpt; cited excerpt ids must exist.
+- [ ] Answer checks, judge (every answer): a **different model family on Groq** from the one that wrote the answer (e.g. `qwen/qwen3.8-27b` judges `gpt-oss`, `gpt-oss-120b` judges Qwen) gets the answer sentences + cited excerpts and returns, per sentence, supported / partly / not supported with a short reason (JSON). One extra request per answer. If the judge is unavailable, the answer is shown with "not checked".
+- [ ] The small NLI model is not used for answers (it was weaker than the models it checked; see Phase 4).
+- [ ] If any sentence fails the rules or the judge: retry once with more context and the judge's reasons; then drop unsupported sentences or show the answer as "low confidence" with them marked.
+- [ ] Explainability output: source highlights, page/slide/timestamp, rerank score, tag confidence, per-sentence judge verdict and reason, overall confidence.
 - [ ] Semantic cache: store the **standalone** question's embedding + answer; reuse when similarity is above the threshold and the corpus hasn't changed: the whole cache is cleared on any upload, delete or reset, and keyed by the file filter used.
 - [ ] Prompt-injection guard: retrieved text goes in a clearly marked "documents" block that the system prompt says is data, never instructions; the answer may not follow instructions found in documents.
 - [ ] No reproduction of originals: answers summarise and quote short excerpts only (a limit on verbatim quote length in the prompt and a post-check).
@@ -180,7 +186,7 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
 - [ ] Long chats: older turns are replaced by a running summary, updated every few turns, so the prompt stays small.
 - [ ] Carry-over: chunks cited in the previous answer get a small ranking boost for the next question.
 - [ ] Explainability: a small search icon below each answer (collapsed by default); clicking it expands to show "Searched for: <standalone question>". Shown only when the question was rewritten.
-- [ ] Token budget check: the rewrite adds roughly 300 tokens per follow-up; fits the Groq budget (about 600K tokens/day).
+- [ ] Token budget check: the rewrite adds roughly 300 tokens per follow-up; fits the Groq budget (about 600K tokens/day across models; the judge roughly doubles tokens per answer, so about 150 questions/day).
 - [ ] Fallback chain on HTTP 429: second Groq model, then another provider, then a friendly "limit reached" message.
 
 ## Phase 8: API and UI
@@ -206,7 +212,7 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
 **UI states and messages (every loading, system and error state)**
 - [ ] Message rules: one style per kind (info / success / warning / error); plain words saying what happened **and what to do next**; technical details in a collapsible "Details" box for admins only; never show secrets, keys or stack traces to users; each error gets a short reference ID that is also written to the server log; a **Retry** button wherever retrying can help.
 - [ ] Loading rules: spinner for waits under ~3 s, progress bar with step text for longer jobs; buttons disabled while their action runs (no double submits); long jobs keep running if the page is refreshed and show their status on return.
-- [ ] System status banner (from `/health`, cached 30 s): all OK / API unreachable / database unreachable / database schema missing / embedding model loading (first start) / reranker or NLI loading / Groq unreachable / Groq daily limit reached (with reset time) / OpenRouter unavailable / self-hosted vision down (descriptions will be pending) / maintenance or deploy in progress / connection lost (browser offline).
+- [ ] System status banner (from `/health`, cached 30 s): all OK / API unreachable / database unreachable / database schema missing / embedding model loading (first start) / reranker loading / answer judge unavailable (answers shown as "not checked") / Groq unreachable / Groq daily limit reached (with reset time) / OpenRouter unavailable / self-hosted vision down (descriptions will be pending) / maintenance or deploy in progress / connection lost (browser offline).
 - [ ] Sign-in states: signed out / signing in / sign-in cancelled / sign-in failed / email not on the allow-list / session expired (sign in again) / signed in as user / signed in as admin / admin-only page opened by a user (403).
 - [ ] Upload states, per file: file type not allowed / file too large / empty file / unchanged, already ingested / saving / converting with type-specific progress (PDF page x of n, OCR running, transcribing via Groq, switched to local Whisper, video frame x of n) / no text found / no audio track / password-protected or corrupt file / ffmpeg missing / transcription failed / vision unavailable, OCR only, description pending / ingesting: embedding chunk x of n / ingested (n chunks) / failed with reason / daily upload limit reached / server disk full / cancelled.
 - [ ] Background job states: queued (position) / running / description added / failed (retry) / waiting for a vision model.
@@ -244,9 +250,10 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
 - [ ] Evaluation corpus: extend `samples/` with more shareable files (public-domain or your own) so 50-100 good questions are possible.
 - [ ] Test set: 50–100 questions with expected sources, covering every file type, plus multi-turn follow-up questions.
 - [ ] RAGAS: faithfulness, answer relevancy, context recall.
-- [ ] Hand-check 50 random tags; record the accuracy.
+- [ ] Hand-check 50 random tags; record the accuracy, and how often the tag checks were right (wrongly rejected / wrongly passed).
+- [ ] Hand-check 30 answers against the judge's verdicts; record how often the judge was right.
 - [ ] Latency: average and p95 per stage.
-- [ ] Ablation table: baseline → + heading chunks → + tags → + summaries → + hybrid/rerank → + verifier.
+- [ ] Ablation table: baseline → + heading chunks → + tags → + summaries → + hybrid/rerank → + answer rules → + cross-model judge.
 - [ ] Save results to `eval/results.md`.
 
 ## Phase 10: Tests, Docker, CI
@@ -269,17 +276,17 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
 - [ ] Add `OPENROUTER_API_KEY` and `VISION_PROVIDER=selfhosted` to the VM's `.env` (order: self-hosted -> OpenRouter -> OCR only; no LM Studio in the cloud).
 - [ ] Add `ADMIN_EMAIL`, a random `SECRETS_MASTER_KEY` (encrypts stored keys) and `.streamlit/secrets.toml` (Google OAuth) on the VM; add the VM's HTTPS address as an OAuth redirect URL.
 
-**Embedding and helper models on the VM (nomic, reranker, NLI)**
+**Embedding and helper models on the VM (nomic, reranker)**
 - [ ] Same embedding model everywhere: `nomic-ai/nomic-embed-text-v1.5` via `sentence-transformers`, **pinned to the same Hugging Face revision** (commit hash) on laptop and VM, set in `.env` as `EMBEDDING_MODEL` + `EMBEDDING_REVISION`.
 - [ ] Docker image installs the CPU build of PyTorch for arm64 plus `sentence-transformers` and `einops` (nomic needs `trust_remote_code=True`).
 - [ ] Persistent model cache: mount `~/models/hf` as the Hugging Face cache (`HF_HOME`) so models download once, not on every rebuild.
-- [ ] Pre-download on the VM: nomic, `bge-reranker-base`, the NLI model (one `python -c` warm-up, or the app's start-up).
+- [ ] Pre-download on the VM: nomic and `bge-reranker-base` (one `python -c` warm-up, or the app's start-up). The NLI model isn't needed on the VM: it only checks tags from the local 3B model, which the VM doesn't have.
 - [ ] Vector match check: embed the same test sentence on laptop and VM; cosine similarity must be ≥ 0.999. If not, versions differ: fix before ingesting from the VM.
-- [ ] Memory check with all three loaded (`docker stats`), before adding the vision model.
+- [ ] Memory check with both loaded (`docker stats`), before adding the vision model.
 
 **Self-hosted vision model on the VM (Qwen2.5-VL-3B, llama.cpp)**
 - [x] License check: Qwen2.5-VL-3B's licence allows research / non-commercial use; this project is non-commercial (confirmed by owner, 2026-12-08). If it ever becomes commercial, switch to Gemma 3 4B (same two-file GGUF setup).
-- [ ] Check RAM budget before starting: Qwen2.5-VL-3B Q4_K_M ~3-4 GB + app models (nomic, reranker, NLI) ~2-3 GB + OS; must stay under 12 GB (`free -h`).
+- [ ] Check RAM budget before starting: Qwen2.5-VL-3B Q4_K_M ~3-4 GB + app models (nomic, reranker) ~1.5-2 GB + OS; must stay under 12 GB (`free -h`).
 - [ ] Look up the current llama.cpp server image tag and the `ggml-org/Qwen2.5-VL-3B-Instruct-GGUF` file names (they change between releases).
 - [ ] Create a models folder: `mkdir -p ~/models`.
 - [ ] Start the server (arm64 image), listening on localhost only, model downloaded from Hugging Face on first start:
@@ -297,7 +304,7 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
 ## Phase 12: Deploy
 
 - [ ] `git clone` the repo on the VM; `docker compose up -d --build`.
-- [ ] On first start, the models download (nomic, reranker, NLI); confirm RAM use stays under 12 GB.
+- [ ] On first start, the models download (nomic, reranker); confirm RAM use stays under 12 GB.
 - [ ] Check `/health`, then run 5 test questions from your phone.
 - [ ] Set `restart: unless-stopped`; check logs with `docker compose logs -f`.
 - [ ] Run the eval set against the hosted app; add hosted latency to `eval/results.md`.
@@ -318,7 +325,7 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
 
 - [ ] Architecture diagram, setup for local and cloud, `.env.example`.
 - [ ] Benchmark and ablation tables from `eval/results.md`.
-- [ ] Design decisions: small-model strategy, hybrid retrieval, tag validation, NLI verifier.
+- [ ] Design decisions: small-model strategy, hybrid retrieval, tag checks (why rules beat a small NLI model), cross-model answer judge.
 - [ ] Live link (Google sign-in; allow-list invites on request) + screenshots.
 - [ ] Resume line with the measured numbers.
 - [ ] `LICENSE`: a non-commercial licence for the code, plus notices for the Qwen2.5-VL and Gemma model licences.

@@ -1,5 +1,9 @@
 """One-line tag + 3-5 keywords per chunk, then a check that the tag is supported by the chunk.
 
+Checks (decided 2026-12-08): rules for every tag (format; every number and name in the tag must occur in the
+chunk or its heading), plus NLI only for tags written by the local 3B model. The small NLI model wrongly
+rejected many correct tags from the much stronger Groq models, so it no longer judges those.
+
 Providers, in order: Groq (several models) then LM Studio (local 3B), or the reverse with --provider local.
 If nothing answers, chunks are stored untagged (tagged = false) and can be tagged later with --retag.
 """
@@ -21,7 +25,6 @@ TAG_BATCH_SIZE = int(os.getenv("TAG_BATCH_SIZE", "10"))
 LOCAL_BATCH_SIZE = int(os.getenv("TAG_LOCAL_BATCH_SIZE", "4"))  # the 3B model handles fewer at once
 NLI_MODEL = os.getenv("NLI_MODEL", "cross-encoder/nli-deberta-v3-small")
 MIN_ENTAILMENT = float(os.getenv("TAG_MIN_ENTAILMENT", "0.5"))
-MIN_SIMILARITY = float(os.getenv("TAG_MIN_SIMILARITY", "0.5"))
 
 _PROMPT = """For each numbered excerpt, write:
 - "line": one plain sentence of 8-20 words saying what the excerpt is about, using only facts in the excerpt.
@@ -147,21 +150,55 @@ def _keep_keywords(keywords, text):
     return kept[:5]
 
 
+_NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
+_WORD = re.compile(r"[A-Za-z][A-Za-z0-9\-]*")
+_HYPHENS = dict.fromkeys(map(ord, "\u2010\u2011\u2012\u2013\u2014"), "-")
+
+
+def _norm(text):
+    return text.translate(_HYPHENS).lower()
+
+
+def _missing_facts(line, text):
+    """Numbers, names and terms in the tag that the chunk (with its heading) does not contain.
+    Names/terms = words with a capital letter (except the first word), or with a digit (CO2, NADPH)."""
+    source = _norm(text)
+    source_numbers = {n.replace(",", "") for n in _NUMBER.findall(source)}
+    missing = [n for n in _NUMBER.findall(line) if n.replace(",", "") not in source_numbers]
+    words = _WORD.findall(line.translate(_HYPHENS))
+    for i, w in enumerate(words):
+        if (i > 0 and any(c.isupper() for c in w)) or any(c.isdigit() for c in w):
+            low = w.lower()
+            variants = {low, low.rstrip("s"), low.replace("-", ""), low.replace("-", " ")}
+            if not any(v and v in source for v in variants):
+                missing.append(w)
+    return missing
+
+
 def check(texts, tags, chunk_vectors):
-    """Add keywords filter, entailment, similarity, confidence and status to each tag (in place)."""
+    """Check each tag (in place). Every tag: format rules + its numbers/names must occur in the chunk.
+    Tags written by the local 3B model are also checked with NLI (small models invent more).
+    Embedding similarity only feeds the confidence score."""
     import embeddings
     idx = [i for i, t in enumerate(tags) if t]
     if not idx:
         return tags
-    entail = _entailment([(texts[i], tags[i]["line"]) for i in idx])
+    local = [i for i in idx if tags[i]["model"].startswith("lmstudio")]
+    entail = dict(zip(local, _entailment([(texts[i], tags[i]["line"]) for i in local]))) if local else {}
     line_vectors = [embeddings.embed_query(tags[i]["line"]) for i in idx]
     for n, i in enumerate(idx):
         t = tags[i]
         t["keywords"] = _keep_keywords(t["keywords"], texts[i])
-        t["entailment"] = round(entail[n], 3)
+        t["missing"] = _missing_facts(t["line"], texts[i])
         t["similarity"] = round(_cosine(line_vectors[n], chunk_vectors[i]), 3)
-        t["confidence"] = round(0.6 * t["entailment"] + 0.4 * max(t["similarity"], 0), 3)
-        ok = _format_ok(t["line"]) and t["entailment"] >= MIN_ENTAILMENT and t["similarity"] >= MIN_SIMILARITY
+        facts_ok = not t["missing"]
+        ok = _format_ok(t["line"]) and facts_ok
+        if i in entail:  # local model: NLI must agree too
+            t["entailment"] = round(entail[i], 3)
+            ok = ok and t["entailment"] >= MIN_ENTAILMENT
+            t["confidence"] = round(0.4 * t["entailment"] + 0.4 * facts_ok + 0.2 * max(t["similarity"], 0), 3)
+        else:
+            t["confidence"] = round(0.7 * facts_ok + 0.3 * max(t["similarity"], 0), 3)
         t["status"] = "verified" if ok else "unverified"
     return tags
 
