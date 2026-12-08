@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 from dotenv import load_dotenv
 
@@ -24,7 +25,10 @@ VISION_PROVIDER = os.getenv("VISION_PROVIDER", "local")  # local = LM Studio fir
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 # Comma-separated, tried in order: free models get retired, so keep a backup in the list
 OPENROUTER_VISION_MODELS = [m.strip() for m in os.getenv(
-    "OPENROUTER_VISION_MODEL", "google/gemma-4-26b-a4b-it:free,google/gemma-4-31b-it:free").split(",") if m.strip()]
+    "OPENROUTER_VISION_MODEL",
+    "google/gemma-4-26b-a4b-it:free,google/gemma-4-31b-it:free,nvidia/nemotron-3.5-super-vl:free").split(",")
+    if m.strip()]
+BUSY_RETRY_SECONDS = int(os.getenv("VISION_BUSY_RETRY_SECONDS", "15"))  # wait once when a free model is busy
 AUDIO_CHUNK_SECONDS = 1200  # 20-minute mp3 pieces stay far below Groq's upload size limit
 TRANSCRIPT_BLOCK_SECONDS = 60  # one Markdown heading (with timestamps) per ~minute of speech
 VIDEO_FRAMES = os.getenv("VIDEO_FRAMES", "auto")  # auto = describe frames only for silent videos; always; never
@@ -143,14 +147,18 @@ def _caption(image_bytes, path):
         if name in _disabled_vision or model in _disabled_vision:  # disabled earlier in this loop
             continue
         try:
-            client = OpenAI(base_url=base_url, api_key=key, max_retries=1, timeout=180)
-            reply = client.chat.completions.create(
-                model=model, temperature=0, max_tokens=200,
-                messages=[{"role": "user", "content": [
-                    {"type": "text", "text": _CAPTION_PROMPT},
-                    {"type": "image_url", "image_url": {"url": url}},
-                ]}],
-            )
+            client = OpenAI(base_url=base_url, api_key=key, max_retries=0, timeout=180)  # retries handled below
+            request = dict(model=model, temperature=0, max_tokens=200, messages=[{"role": "user", "content": [
+                {"type": "text", "text": _CAPTION_PROMPT},
+                {"type": "image_url", "image_url": {"url": url}},
+            ]}])
+            try:
+                reply = client.chat.completions.create(**request)
+            except RateLimitError as busy:
+                if "per-day" in str(busy) or "per day" in str(busy).lower() or not BUSY_RETRY_SECONDS:
+                    raise
+                time.sleep(BUSY_RETRY_SECONDS)  # upstream limits on free models usually clear quickly
+                reply = client.chat.completions.create(**request)
             text = (reply.choices[0].message.content or "").strip()
             if text:
                 return text, model
