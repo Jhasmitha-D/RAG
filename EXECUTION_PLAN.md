@@ -168,6 +168,21 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
 - [ ] Latency: cache the session and ingested-file lists; refresh only after an upload, delete or new chat.
 - [ ] Latency: put the chat area in `st.fragment` so chat interactions don't re-run the whole page.
 
+**UI states and messages (every loading, system and error state)**
+- [ ] Message rules: one style per kind (info / success / warning / error); plain words saying what happened **and what to do next**; technical details in a collapsible "Details" box for admins only; never show secrets, keys or stack traces to users; each error gets a short reference ID that is also written to the server log; a **Retry** button wherever retrying can help.
+- [ ] Loading rules: spinner for waits under ~3 s, progress bar with step text for longer jobs; buttons disabled while their action runs (no double submits); long jobs keep running if the page is refreshed and show their status on return.
+- [ ] System status banner (from `/health`, cached 30 s): all OK / API unreachable / database unreachable / database schema missing / embedding model loading (first start) / reranker or NLI loading / Groq unreachable / Groq daily limit reached (with reset time) / OpenRouter unavailable / self-hosted vision down (descriptions will be pending) / maintenance or deploy in progress / connection lost (browser offline).
+- [ ] Sign-in states: signed out / signing in / sign-in cancelled / sign-in failed / email not on the allow-list / session expired (sign in again) / signed in as user / signed in as admin / admin-only page opened by a user (403).
+- [ ] Upload states, per file: file type not allowed / file too large / empty file / unchanged, already ingested / saving / converting with type-specific progress (PDF page x of n, OCR running, transcribing via Groq, switched to local Whisper, video frame x of n) / no text found / no audio track / password-protected or corrupt file / ffmpeg missing / transcription failed / vision unavailable, OCR only, description pending / ingesting: embedding chunk x of n / ingested (n chunks) / failed with reason / daily upload limit reached / server disk full / cancelled.
+- [ ] Background job states: queued (position) / running / description added / failed (retry) / waiting for a vision model.
+- [ ] Question states: empty question / question too long / no documents ingested yet / no files selected in the filter / searching / reranking / writing the answer (streaming) / checking the answer / done / no relevant sources found / low-confidence answer (shown with warning) / answer from cache / switched to a fallback model (name shown) / all answer models at their daily limit (reset time shown) / model error or timeout / connection lost mid-answer (partial answer kept, retry) / per-user question limit reached.
+- [ ] Own-key (BYOK) states: key saved / key invalid / key expired or revoked / out of credits (402) / model not available on this key / test call failed.
+- [ ] Chat session states: loading history / history failed to load / message failed to save / chat limit reached / message limit reached in this chat / delete chat confirm / chat deleted.
+- [ ] Reset states: nothing selected / confirm needed / resetting / done (chunks and Markdown files removed) / failed.
+- [ ] Settings and admin states: saved / validation error (field named) / change needs re-ingest (chunk size, embedding model) / new model test call passed or failed / key replaced (shown masked) / cannot remove the default or last admin / admin added or removed / permission denied.
+- [ ] Unexpected error fallback: friendly message + reference ID + Retry; the app never shows a blank page or a raw traceback.
+- [ ] Checklist test: trigger every state above at least once (stop Postgres, stop the vision server, use a bad key, upload a wrong type, etc.) and confirm the message and the next step are right.
+
 **Sign-in and roles (Sign in with Google, no passwords)**
 - [x] Interim fix: the sidebar no longer pre-fills the DB password (the eye icon could reveal it); blank = keep current.
 - [ ] Create a Google OAuth client (Google Cloud Console -> APIs & Services -> Credentials -> OAuth client ID, type Web application); add the redirect URL `http(s)://<host>/oauth2callback`.
