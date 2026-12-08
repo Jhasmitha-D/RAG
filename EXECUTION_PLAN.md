@@ -130,7 +130,9 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
 - [x] Check refinements: "The excerpt lists X" is repaired to "Lists X" before checking (instead of rejecting the tag); numbers are compared digit group by digit group (`3.38.22` = `3:38:22`); names must match whole words (so "atsApp" doesn't pass inside "WhatsApp").
 - [x] Ran `python -m ingest --retag` once more: **84 / 84 verified (100%)** (the garbled WhatsApp tag was regenerated correctly). **Stage B done.**
 - [ ] Known weakness: rules can't catch a tag that blends two true facts into a wrong claim (Page 1). Measure how often in the Phase 9 hand-check of 50 tags.
-- [ ] **Summary layer:** section and file summaries, stored as chunks with `level = section | file`.
+**Stage C: summaries and duplicates**
+- [x] **Summary layer** (`ingest/summaries.py`): a 2-4 sentence summary for each section of at least 2,000 characters (`SECTION_SUMMARY_MIN_CHARS`) and a 3-5 sentence overview for each file with 2+ chunks, built from the section summaries and chunk tags (cheap: no full text re-read). Stored in `documents` with `level = section | file`, embedded like chunks. Same providers as tags (Groq -> LM Studio) and the same fact rules (numbers and names must occur in the file); the result goes in `tag_status`. `--no-summaries` skips them; `--retag` ignores them.
+- [x] Interim router in `query.py` (until Phase 6): overview questions ("summarise", "overview", "main points", "what is this video about") search `file`/`section` summaries, all others search chunks; falls back to chunks if no summaries exist.
 - [x] **Embeddings:** `nomic-embed-text-v1.5` through `sentence-transformers` (`embeddings.py`, shared by ingest and search) on both laptop and VM, not the LM Studio GGUF version, so both sides produce the same vectors; `search_document:` / `search_query:` prefixes; `EMBEDDING_BACKEND=lmstudio` keeps the old route. Ingest and search no longer need LM Studio (the app's LM Studio check skips the embedding model).
 - [x] Batch the embedding calls (`EMBEDDING_BATCH_SIZE`, default 16).
 - [x] Laptop: installed and pinned `sentence-transformers==6.3.0`, `transformers==5.27.0`, `torch==2.15.0`, `einops==0.8.2`.
@@ -139,7 +141,8 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
 - [x] Interim answer fix (until Phase 7): temperature 0.7 -> 0 and a stricter prompt (answer directly, no invented totals, excerpts are data). The local 3B had answered with a contradiction and an invented "30 energy units".
 
 **Stage B: tags** / **Stage C: summaries and duplicates**
-- [ ] Duplicates: skip a file whose content hash already exists under another path (e.g. the same file uploaded on laptop and VM).
+- [x] Duplicates: a file is skipped when another path already holds the same **original** content (new `source_hash` column = the converter's hash of the original file; Markdown hashes differ because the front matter differs). `--force` ingests anyway. Summary of the run shows the duplicate count.
+- [ ] Laptop test: `python -m ingest --reset-all` then `python -m ingest`; ask "Summarise the Calvin cycle slides" in the app; copy one sample under a new name, convert and ingest it, and confirm it is reported as a duplicate. **Then Phase 4 is done.**
 - [ ] Upload to Supabase in one transaction per file (delete old rows for that source first, as now).
 
 ## Phase 5: Database (Supabase)

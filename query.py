@@ -13,7 +13,19 @@ def query_embedding(text):
     except Exception as e:
         raise RuntimeError(f"Failed to embed the question ({embeddings.describe()}). Detail: {e}")
 
-def search_documents(query_vector, source_paths=None, top_k=None):
+import re
+
+# Interim router (Phase 6 replaces it): overview questions search the summaries, others the chunks
+_OVERVIEW = re.compile(r"\b(summar\w*|overview|outline|main (points|topics|ideas)|key points|gist|"
+                       r"what (is|are) (this|that|the) (file|document|video|presentation|slides?|deck)\b.*about)",
+                       re.I)
+
+
+def _levels(question):
+    return ("file", "section") if _OVERVIEW.search(question or "") else ("chunk",)
+
+
+def search_documents(query_vector, source_paths=None, top_k=None, levels=("chunk",)):
     """Perform cosine similarity search using pgvector, with optional source_path filtering."""
     if top_k is None:
         top_k = config.TOP_K
@@ -28,21 +40,22 @@ def search_documents(query_vector, source_paths=None, top_k=None):
                            CASE WHEN section <> '' THEN section || E'\n' || content ELSE content END,
                            (embedding <=> %s::vector) as distance
                     FROM documents
-                    WHERE source_path = ANY(%s)
+                    WHERE source_path = ANY(%s) AND COALESCE(level, 'chunk') = ANY(%s)
                     ORDER BY distance ASC
                     LIMIT %s
                     """
-                    cur.execute(search_query, (query_vector, list(source_paths), top_k))
+                    cur.execute(search_query, (query_vector, list(source_paths), list(levels), top_k))
                 else:
                     search_query = """
                     SELECT source_path, chunk_index,
                            CASE WHEN section <> '' THEN section || E'\n' || content ELSE content END,
                            (embedding <=> %s::vector) as distance
                     FROM documents
+                    WHERE COALESCE(level, 'chunk') = ANY(%s)
                     ORDER BY distance ASC
                     LIMIT %s
                     """
-                    cur.execute(search_query, (query_vector, top_k))
+                    cur.execute(search_query, (query_vector, list(levels), top_k))
                 return cur.fetchall()
     except psycopg.Error as e:
         raise RuntimeError(f"Database query failed. Detail: {e}")
@@ -50,7 +63,10 @@ def search_documents(query_vector, source_paths=None, top_k=None):
 def retrieve(question, source_paths=None, top_k=None):
     """Refactored retrieval step to embed the query and retrieve matching document chunks."""
     q_emb = query_embedding(question)  # embeddings.py adds the nomic "search_query: " prefix
-    return search_documents(q_emb, source_paths, top_k)
+    results = search_documents(q_emb, source_paths, top_k, _levels(question))
+    if not results and _levels(question) != ("chunk",):  # no summaries yet: fall back to chunks
+        results = search_documents(q_emb, source_paths, top_k)
+    return results
 
 def generate_answer(question, context_chunks, stream=False):
     """Generate an answer using LM Studio's chat completion API, optionally streaming the response."""

@@ -133,8 +133,9 @@ def file_hash(path):
 
 SCHEMA_COLUMNS = ("content_hash TEXT", "original_source TEXT", "file_type TEXT", "section TEXT", "location TEXT",
                   "level TEXT DEFAULT 'chunk'", "tag TEXT", "tag_keywords TEXT", "tag_confidence REAL",
-                  "tag_status TEXT", "tag_model TEXT", "tagged BOOLEAN DEFAULT false")
+                  "tag_status TEXT", "tag_model TEXT", "tagged BOOLEAN DEFAULT false", "source_hash TEXT")
 TAGGING = True  # set False by --no-tags
+SUMMARIES = True  # set False by --no-summaries
 
 _schema_checked = False
 
@@ -234,6 +235,18 @@ def ingest_file(file_path, conn, force=False):
         meta = {}
         pieces = [{"content": c, "section": "", "location": ""}
                   for c in chunk_text(text, config.CHUNK_SIZE, config.CHUNK_OVERLAP)]
+    # Duplicate check on the ORIGINAL file's content (the converter's hash), so the same file
+    # converted under two paths (e.g. laptop and VM uploads) is stored once
+    source_hash = meta.get("hash") or content_hash
+    if not force:
+        with conn.cursor() as cur:
+            cur.execute("SELECT source_path FROM documents WHERE source_hash = %s AND source_path <> %s LIMIT 1",
+                        (source_hash, file_path))
+            twin = cur.fetchone()
+        if twin:
+            print(f"Duplicate of '{twin[0]}' (same original content): skipped '{file_path}'")
+            return "duplicate"
+
     chunks = [p["content"] for p in pieces]
     if not chunks:
         raise ValueError(f"No text could be extracted or chunked from '{file_path}'. The file might be empty, scanned (image-only), or in an unsupported format.")
@@ -253,6 +266,16 @@ def ingest_file(file_path, conn, force=False):
     original = meta.get("source", file_path)
     file_type = meta.get("type", os.path.splitext(file_path)[1].lstrip(".").lower())
 
+    summary_rows, summary_vectors = [], []
+    if SUMMARIES and TAGGING:
+        from .summaries import summarise_file
+        try:
+            summary_rows = summarise_file(os.path.basename(original), file_type, pieces, tags)
+            summary_vectors = get_embeddings([f"{r['section']}\n{r['content']}" for r in summary_rows])
+        except Exception as e:  # noqa: BLE001 - summaries are optional
+            print(f"  warning: summaries skipped ({type(e).__name__}: {e})", file=sys.stderr)
+            summary_rows, summary_vectors = [], []
+
     # Use a transaction to delete existing chunks for the same source path and insert new ones
     with conn.transaction():
         with conn.cursor() as cur:
@@ -261,17 +284,25 @@ def ingest_file(file_path, conn, force=False):
             
             # Insert the new chunks and embeddings
             insert_query = """
-            INSERT INTO documents (source_path, chunk_index, content, embedding, content_hash,
+            INSERT INTO documents (source_path, chunk_index, content, embedding, content_hash, source_hash,
                                    original_source, file_type, section, location, level,
                                    tag, tag_keywords, tag_confidence, tag_status, tag_model, tagged)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'chunk', %s, %s, %s, %s, %s, %s)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             """
             for idx, (piece, embedding, tag) in enumerate(zip(pieces, embeddings, tags)):
-                cur.execute(insert_query, (file_path, idx, piece["content"], embedding, content_hash,
-                                           original, file_type, piece["section"], piece["location"],
+                cur.execute(insert_query, (file_path, idx, piece["content"], embedding, content_hash, source_hash,
+                                           original, file_type, piece["section"], piece["location"], "chunk",
                                            *_tag_values(tag)))
+            # Summaries: same table, level 'section' or 'file'; their check result goes in the tag columns
+            for n, (row, vector) in enumerate(zip(summary_rows, summary_vectors)):
+                check = row["tag"]
+                cur.execute(insert_query, (file_path, len(pieces) + n, row["content"], vector, content_hash,
+                                           source_hash, original, file_type, row["section"], row["location"],
+                                           row["level"], None, None, check["confidence"], check["status"],
+                                           check["model"], True))
 
-    print(f"Ingested {len(chunks)} chunks for '{file_path}' successfully.")
+    extra = f" + {len(summary_rows)} summaries" if summary_rows else ""
+    print(f"Ingested {len(chunks)} chunks{extra} for '{file_path}' successfully.")
     return "ingested"
 
 def collect_files(paths):
@@ -300,7 +331,8 @@ def retag(conn, batch=50):
     with conn.cursor() as cur:
         cur.execute("""SELECT id, CASE WHEN section <> '' THEN section || E'\n' || content ELSE content END,
                               embedding::text, tag_confidence
-                       FROM documents WHERE tagged IS NOT TRUE OR tag_status = 'unverified' ORDER BY id""")
+                       FROM documents WHERE (tagged IS NOT TRUE OR tag_status = 'unverified')
+                         AND COALESCE(level, 'chunk') = 'chunk' ORDER BY id""")
         rows = cur.fetchall()
     done = 0
     for start in range(0, len(rows), batch):
@@ -326,12 +358,14 @@ def main():
     parser.add_argument("--reset", action="store_true", help="delete stored chunks for the given files/folders (no ingest)")
     parser.add_argument("--reset-all", action="store_true", help="delete ALL stored chunks (no ingest)")
     parser.add_argument("--provider", choices=["api", "local"], help="tags: api = Groq first (default), local = LM Studio first")
-    parser.add_argument("--no-tags", action="store_true", help="skip tagging (faster; run --retag later)")
+    parser.add_argument("--no-tags", action="store_true", help="skip tagging and summaries (faster; run --retag later)")
+    parser.add_argument("--no-summaries", action="store_true", help="skip section/file summaries")
     parser.add_argument("--retag", action="store_true", help="tag untagged chunks and retry unverified tags (no ingest)")
     args = parser.parse_args()
 
-    global TAGGING
+    global TAGGING, SUMMARIES
     TAGGING = not args.no_tags
+    SUMMARIES = not args.no_summaries
     if args.provider:
         from . import tagging
         tagging.PROVIDER = args.provider
@@ -359,7 +393,7 @@ def main():
         print(f"No supported files ({', '.join(SUPPORTED_EXTENSIONS)}) found.")
         return
 
-    counts = {"ingested": 0, "skipped": 0, "missing": 0}
+    counts = {"ingested": 0, "skipped": 0, "missing": 0, "duplicate": 0}
     failed = []
     try:
         with db.get_connection() as conn:
@@ -373,7 +407,8 @@ def main():
         print(f"Database error: {e}", file=sys.stderr)
         sys.exit(1)
 
-    print(f"Done: {counts['ingested']} ingested, {counts['skipped']} unchanged, {len(failed)} failed.")
+    print(f"Done: {counts['ingested']} ingested, {counts['skipped']} unchanged, "
+          f"{counts['duplicate']} duplicates, {len(failed)} failed.")
     if failed:
         sys.exit(1)
 
