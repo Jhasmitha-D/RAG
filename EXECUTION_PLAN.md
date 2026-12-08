@@ -62,7 +62,8 @@ From the current state of this repo to a hosted app. Tick each box as you go.
 | Tags/summaries (3B) | LM Studio GPU offload | LM Studio CPU, run overnight |
 
 - [ ] Speed-up 1: in LM Studio, switch the runtime to the **Vulkan** llama.cpp backend (Runtime settings), load the 3B model with GPU offload on the Iris Xe, and compare tokens/second with the CPU backend. Keep whichever is faster.
-- [ ] Speed-up 2: create a free Groq account and API key now (needed in Phase 4); store it as `GROQ_API_KEY` in `.env`.
+- [x] Speed-up 2: Groq account and API key created, stored as `GROQ_API_KEY` in `.env`; key tested (model list returned). Groq also offers `whisper-large-v3-turbo`, usable for fast audio/video transcription in `--provider api` mode.
+- [ ] Record Groq free-tier limits (Settings → Limits) for the chosen text model.
 
 ## Phase 3: Multimodal converter (`converter/`)
 
@@ -83,7 +84,7 @@ From the current state of this repo to a hosted app. Tick each box as you go.
 - [ ] Chunk on Markdown headings, then by size (keep the existing word-boundary logic).
 - [ ] Store per chunk: source, type, page/slide/timestamp, chunk index.
 - [ ] **One-line tag** per chunk using the local 3B model.
-- [ ] Add `--provider local|api` to ingest: `local` = LM Studio (default), `api` = Groq for faster tagging/summaries on small batches; fall back to local on HTTP 429.
+- [ ] Add `--provider local|api` to ingest: `local` = LM Studio (default), `api` = Groq for faster tagging/summaries (and `whisper-large-v3-turbo` transcription) on small batches; fall back to local on HTTP 429.
 - [ ] **Validate tags:** NLI check (chunk entails tag) + embedding similarity + format rules; regenerate once; otherwise mark `unverified`. Store `tag_confidence`.
 - [ ] **Summary layer:** section and file summaries, stored as chunks with `level = section | file`.
 - [ ] **Embeddings:** `nomic-embed-text-v1.5` through `sentence-transformers` (or `fastembed`) on both laptop and VM, not the LM Studio GGUF version, so both sides produce the same vectors. Use the `search_document:` and `search_query:` prefixes.
