@@ -75,8 +75,10 @@ def init_db():
                 );
                 """
                 cur.execute(create_table_query)
-                for column in ("content_hash TEXT", "original_source TEXT", "file_type TEXT",
-                               "section TEXT", "location TEXT", "level TEXT DEFAULT 'chunk'"):
+                for column in ("content_hash TEXT", "original_source TEXT", "file_type TEXT", "section TEXT",
+                               "location TEXT", "level TEXT DEFAULT 'chunk'", "tag TEXT", "tag_keywords TEXT",
+                               "tag_confidence REAL", "tag_status TEXT", "tag_model TEXT",
+                               "tagged BOOLEAN DEFAULT false"):
                     cur.execute(f"ALTER TABLE documents ADD COLUMN IF NOT EXISTS {column};")
                 print("Table 'documents' verified/created.")
 

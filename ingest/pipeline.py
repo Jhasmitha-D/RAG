@@ -131,6 +131,11 @@ def file_hash(path):
     return h.hexdigest()
 
 
+SCHEMA_COLUMNS = ("content_hash TEXT", "original_source TEXT", "file_type TEXT", "section TEXT", "location TEXT",
+                  "level TEXT DEFAULT 'chunk'", "tag TEXT", "tag_keywords TEXT", "tag_confidence REAL",
+                  "tag_status TEXT", "tag_model TEXT", "tagged BOOLEAN DEFAULT false")
+TAGGING = True  # set False by --no-tags
+
 _schema_checked = False
 
 
@@ -139,8 +144,7 @@ def ensure_schema(conn):
     global _schema_checked
     if not _schema_checked:
         with conn.cursor() as cur:
-            for column in ("content_hash TEXT", "original_source TEXT", "file_type TEXT",
-                           "section TEXT", "location TEXT", "level TEXT DEFAULT 'chunk'"):
+            for column in SCHEMA_COLUMNS:
                 cur.execute(f"ALTER TABLE documents ADD COLUMN IF NOT EXISTS {column}")
         conn.commit()
         _schema_checked = True
@@ -195,6 +199,13 @@ def delete_rows(conn, paths=None):
             return count
 
 
+def _tag_values(tag):
+    """Database values for one chunk's tag (all empty when untagged)."""
+    if not tag:
+        return None, None, None, None, None, False
+    return (tag["line"], "; ".join(tag["keywords"]), tag["confidence"], tag["status"], tag["model"], True)
+
+
 def ingest_file(file_path, conn, force=False):
     """Chunk, embed, and upsert a single file. Returns "skipped" if this version is already ingested."""
     if not os.path.exists(file_path):
@@ -230,6 +241,13 @@ def ingest_file(file_path, conn, force=False):
     print(f"Embedding {len(chunks)} chunks...")
     # The heading path goes into the embedded text, so a chunk "knows" which slide/page it is from
     embeddings = get_embeddings([f"{p['section']}\n{p['content']}" if p["section"] else p["content"] for p in pieces])
+    tags = [None] * len(pieces)
+    if TAGGING:
+        from .tagging import tag_chunks
+        try:
+            tags = tag_chunks([p["content"] for p in pieces], embeddings)
+        except Exception as e:  # noqa: BLE001 - tags are optional: store untagged, --retag later
+            print(f"  warning: tagging skipped ({type(e).__name__}: {e}); run --retag later", file=sys.stderr)
     original = meta.get("source", file_path)
     file_type = meta.get("type", os.path.splitext(file_path)[1].lstrip(".").lower())
 
@@ -242,12 +260,14 @@ def ingest_file(file_path, conn, force=False):
             # Insert the new chunks and embeddings
             insert_query = """
             INSERT INTO documents (source_path, chunk_index, content, embedding, content_hash,
-                                   original_source, file_type, section, location, level)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'chunk')
+                                   original_source, file_type, section, location, level,
+                                   tag, tag_keywords, tag_confidence, tag_status, tag_model, tagged)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'chunk', %s, %s, %s, %s, %s, %s)
             """
-            for idx, (piece, embedding) in enumerate(zip(pieces, embeddings)):
+            for idx, (piece, embedding, tag) in enumerate(zip(pieces, embeddings, tags)):
                 cur.execute(insert_query, (file_path, idx, piece["content"], embedding, content_hash,
-                                           original, file_type, piece["section"], piece["location"]))
+                                           original, file_type, piece["section"], piece["location"],
+                                           *_tag_values(tag)))
 
     print(f"Ingested {len(chunks)} chunks for '{file_path}' successfully.")
     return "ingested"
@@ -271,13 +291,44 @@ def collect_files(paths):
     # Same path style as the app's uploads (data/name.pdf) so database entries match
     return sorted({os.path.normpath(f).replace(os.sep, "/") for f in files})
 
+def retag(conn, batch=50):
+    """Tag chunks stored untagged (e.g. Groq was at its limit). Returns the number tagged."""
+    from .tagging import tag_chunks
+    with conn.cursor() as cur:
+        cur.execute("SELECT id, content, embedding::text FROM documents WHERE tagged IS NOT TRUE ORDER BY id")
+        rows = cur.fetchall()
+    done = 0
+    for start in range(0, len(rows), batch):
+        part = rows[start:start + batch]
+        vectors = [[float(x) for x in v.strip("[]").split(",")] for _, _, v in part]
+        tags = tag_chunks([c for _, c, _ in part], vectors)
+        with conn.transaction():
+            with conn.cursor() as cur:
+                for (row_id, _, _), tag in zip(part, tags):
+                    if tag:
+                        cur.execute("""UPDATE documents SET tag=%s, tag_keywords=%s, tag_confidence=%s,
+                                       tag_status=%s, tag_model=%s, tagged=%s WHERE id=%s""",
+                                    (*_tag_values(tag), row_id))
+                        done += 1
+    return done, len(rows)
+
+
 def main():
     parser = argparse.ArgumentParser(prog="python -m ingest", description="Chunk, embed and store converted files.")
     parser.add_argument("paths", nargs="*", help=f"files or folders (default: {DEFAULT_FOLDER})")
     parser.add_argument("--force", action="store_true", help="re-ingest even if unchanged")
     parser.add_argument("--reset", action="store_true", help="delete stored chunks for the given files/folders (no ingest)")
     parser.add_argument("--reset-all", action="store_true", help="delete ALL stored chunks (no ingest)")
+    parser.add_argument("--provider", choices=["api", "local"], help="tags: api = Groq first (default), local = LM Studio first")
+    parser.add_argument("--no-tags", action="store_true", help="skip tagging (faster; run --retag later)")
+    parser.add_argument("--retag", action="store_true", help="tag chunks that were stored untagged (no ingest)")
     args = parser.parse_args()
+
+    global TAGGING
+    TAGGING = not args.no_tags
+    if args.provider:
+        from . import tagging
+        tagging.PROVIDER = args.provider
 
     db.init_db()
 
@@ -288,6 +339,13 @@ def main():
             ensure_schema(conn)
             removed = delete_rows(conn, None if args.reset_all else args.paths)
         print(f"Removed {removed} chunk(s) from the database.")
+        return
+
+    if args.retag:
+        with db.get_connection() as conn:
+            ensure_schema(conn)
+            done, total = retag(conn)
+        print(f"Tagged {done} of {total} untagged chunk(s).")
         return
 
     files_to_ingest = collect_files(args.paths or [DEFAULT_FOLDER])
