@@ -88,11 +88,12 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
 - [x] Ingest now reads `data/markdown/` by default and strips the front matter; the app's upload converts first, then ingests, and accepts all supported types.
 - [x] Tested here on the samples: DOCX, PPTX, XLSX, MD, PY convert correctly; PDF/PNG/audio need the packages below (test on laptop).
 - [ ] Install on the laptop (venv active): `pip install "markitdown[docx,pptx,xlsx]" faster-whisper`, then pin versions in `requirements.txt`.
-- [ ] Install ffmpeg: `winget install Gyan.FFmpeg`, reopen the terminal, check `ffmpeg -version`.
+- [x] Install ffmpeg (`winget install Gyan.FFmpeg`, ffmpeg 9.1).
 - [x] Vision model: Moondream2 (ggml-org GGUF) failed in LM Studio ("Failed to tokenize prompt", non-standard chat template) and was deleted. Using **Qwen2.5-VL-3B-Instruct (Q8)**, which works in chat.
-- [ ] Put the Qwen2.5-VL model id in `.env` as `VISION_MODEL`.
+- [x] Put the Qwen2.5-VL model id in `.env` as `VISION_MODEL` (`qwen2.5-vl-3b-instruct`).
 - [ ] Online vision provider: `VISION_PROVIDER=api|local`. `api` = OpenRouter `qwen/qwen2.5-vl-3b-instruct:free` (same model as local, so descriptions stay consistent). Fallback chain: OpenRouter -> LM Studio -> OCR only. Used for images and silent-video frames.
-- [ ] Laptop test: `python -m converter samples` -> check `data/markdown/`; then add an audio and a video sample and re-run.
+- [x] Laptop test: `python -m converter samples`: all 10 samples converted (PDF, DOCX, PPTX, XLSX, MD, PY, PNG with Qwen-VL description, WhatsApp voice note via Groq, 9-minute silent video with 20 frame descriptions in ~12 min, about 36 s per frame).
+- [ ] Clean up OCR noise on screen recordings: drop hash-like / junk lines (long hex strings, single characters) from frame and image OCR.
 - [x] Converter skips a file when its Markdown already exists in `data/markdown/` with the same source hash (read from the front matter; manifest file removed). `--force` reconverts.
 - [x] Ingest skips a file when the database already holds that exact version (new `content_hash` column); changed files are replaced. `--force` re-ingests.
 - [x] Reset for one file, a set of files/folders, or everything: `python -m ingest --reset ...` / `--reset-all` (database), `python -m converter --reset ...` / `--reset-all` (Markdown); app sidebar **Reset data** does both.
