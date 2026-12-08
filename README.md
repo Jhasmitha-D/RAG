@@ -2,6 +2,9 @@
 
 A complete, lightweight Retrieval-Augmented Generation (RAG) system built in Python, using local LM Studio APIs and PostgreSQL with the `pgvector` extension.
 
+
+**All everyday commands (venv, start/stop, convert, ingest, resets, checks) are in [COMMANDS.md](COMMANDS.md).**
+
 ## Features
 - **Vector Storage**: Uses PostgreSQL + `pgvector` with HNSW indexing for highly efficient cosine similarity searches.
 - **Local AI Models**: Connects to LM Studio's OpenAI-compatible local server.
