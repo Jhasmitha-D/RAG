@@ -29,7 +29,7 @@ From the current state of this repo to a hosted app. Tick each box as you go.
 - [x] Rewrite git history (`git filter-branch`): removed all PDFs and `.pyc` files, replaced the old password, set every commit author to `Jhasmitha D <jhasmitha29@gmail.com>`. Verified: 0 password hits, 0 PDFs, `.git` = 89 KB.
 - [x] Force-push to `github.com/Jhasmitha-D/RAG`.
 - [x] Delete `data/RAG-backup-before-phase0.bundle` (push confirmed).
-- [ ] Clear old database rows stored under root paths: `TRUNCATE documents;` in `psql`, then `python ingest.py`.
+- [x] Clear old database rows stored under root paths (done by the Phase 3 rebuild: `python -m ingest --reset-all`).
 - [x] Add an original, shareable sample set in `samples/` (one topic, photosynthesis): Markdown, PDF, DOCX, PPTX, XLSX, PNG diagram, Python file, plus a README with one test question per file. Tracked in git (`!samples/*.pdf` in `.gitignore`).
 - [x] Add audio and video samples (`OD-Pass_demo_edited.mp4`, a WhatsApp voice note), approved for publishing.
 
