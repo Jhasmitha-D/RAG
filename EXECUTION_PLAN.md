@@ -62,7 +62,7 @@ From the current state of this repo to a hosted app. Tick each box as you go.
 - [x] LM Studio check: a warning instead of a hard stop; no longer asks for the embedding model; says it's needed for chat answers (until Phase 7) and as the vision / tag fallback.
 - [x] `stop.bat`: fixed the `eq` bug; `.rag_pids` now stores "PID program" and a PID is only stopped if it still belongs to that program (no closing unrelated processes); stops child processes too.
 - [x] Mirrored in `start.sh` / `stop.sh` (also tries `brew services` on macOS). Shell scripts syntax-checked; batch files need a run on Windows.
-- [ ] Laptop check: run `start.bat` (normal window, then as Administrator if PostgreSQL is stopped) and `stop.bat`; confirm the app opens and closes.
+- [x] Laptop check: `start.bat` and `stop.bat` work (after fixing a cmd parsing error, key checks with spaces around `=`, and finding `lms` in `~/.lmstudio/bin` with a 30 s wait). **Phase 1 done.**
 
 ## Phase 2: Check laptop hardware
 
