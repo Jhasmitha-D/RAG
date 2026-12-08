@@ -19,8 +19,8 @@ echo "Using Python from .venv"
 if [ ! -f .env ]; then
     echo "[WARNING] .env is missing. Copy .env.example to .env and fill in your settings."
 else
-    grep -q '^GROQ_API_KEY=.' .env || echo "[WARNING] GROQ_API_KEY is empty in .env: tags, summaries and transcription will use local models only."
-    grep -q '^OPENROUTER_API_KEY=.' .env || echo "[INFO] OPENROUTER_API_KEY not set: no online fallback for image descriptions."
+    grep -Eq '^GROQ_API_KEY *= *[^ ]' .env || echo "[WARNING] GROQ_API_KEY is empty in .env: tags, summaries and transcription will use local models only."
+    grep -Eq '^OPENROUTER_API_KEY *= *[^ ]' .env || echo "[INFO] OPENROUTER_API_KEY not set: no online fallback for image descriptions."
 fi
 command -v ffmpeg >/dev/null 2>&1 || echo "[WARNING] ffmpeg not found on PATH: audio and video files can't be converted."
 

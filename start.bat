@@ -21,8 +21,8 @@ echo Using Python from .venv
 if not exist ".env" (
     echo [WARNING] .env is missing. Copy .env.example to .env and fill in your settings.
 ) else (
-    findstr /r /c:"^GROQ_API_KEY=." .env >nul || echo [WARNING] GROQ_API_KEY is empty in .env: tags, summaries and transcription will use local models only.
-    findstr /r /c:"^OPENROUTER_API_KEY=." .env >nul || echo [INFO] OPENROUTER_API_KEY not set: no online fallback for image descriptions.
+    findstr /r /c:"^GROQ_API_KEY *= *[^ ]" .env >nul || echo [WARNING] GROQ_API_KEY is empty in .env: tags, summaries and transcription will use local models only.
+    findstr /r /c:"^OPENROUTER_API_KEY *= *[^ ]" .env >nul || echo [INFO] OPENROUTER_API_KEY not set: no online fallback for image descriptions.
 )
 where ffmpeg >nul 2>&1 || echo [WARNING] ffmpeg not found on PATH: audio and video files can't be converted. Install: winget install Gyan.FFmpeg
 
@@ -51,7 +51,7 @@ if not "%HTTP_CODE%"=="200" (
     where lms >nul 2>&1
     if "!errorlevel!"=="0" (
         echo LM Studio server is not running. Starting it...
-        powershell -NoProfile -Command "$p = Start-Process lms -ArgumentList 'server start' -PassThru -WindowStyle Hidden; \"$($p.Id) $($p.ProcessName)\" | Out-File -Append -Encoding ascii .rag_pids"
+        powershell -NoProfile -Command "$p = Start-Process lms -ArgumentList 'server start' -PassThru -WindowStyle Hidden; '{0} {1}' -f $p.Id,$p.ProcessName | Out-File -Append -Encoding ascii .rag_pids"
         timeout /t 5 >nul
     ) else (
         echo [WARNING] LM Studio is not running and its CLI ^(lms^) was not found.
@@ -72,7 +72,7 @@ if not "%errorlevel%"=="0" (
 
 :: 5. App
 echo Starting the Streamlit app...
-powershell -NoProfile -Command "$p = Start-Process '%PY%' -ArgumentList '-m streamlit run app.py' -PassThru; \"$($p.Id) $($p.ProcessName)\" | Out-File -Append -Encoding ascii .rag_pids"
+powershell -NoProfile -Command "$p = Start-Process '%PY%' -ArgumentList '-m streamlit run app.py' -PassThru; '{0} {1}' -f $p.Id,$p.ProcessName | Out-File -Append -Encoding ascii .rag_pids"
 echo The app should open in your browser. Run stop.bat to close it.
 timeout /t 3 >nul
 exit /b 0
