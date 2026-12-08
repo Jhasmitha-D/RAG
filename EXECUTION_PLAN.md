@@ -168,7 +168,7 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
 - [ ] Short history in the answer prompt: the last 2-3 turns (question + short answer), so replies stay consistent.
 - [ ] Long chats: older turns are replaced by a running summary, updated every few turns, so the prompt stays small.
 - [ ] Carry-over: chunks cited in the previous answer get a small ranking boost for the next question.
-- [ ] Explainability: show "Searched for: <standalone question>" under each answer.
+- [ ] Explainability: a small search icon below each answer (collapsed by default); clicking it expands to show "Searched for: <standalone question>". Shown only when the question was rewritten.
 - [ ] Token budget check: the rewrite adds roughly 300 tokens per follow-up; fits the Groq budget (about 600K tokens/day).
 - [ ] Fallback chain on HTTP 429: second Groq model, then another provider, then a friendly "limit reached" message.
 
