@@ -156,7 +156,14 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
 - [ ] FastAPI endpoints: `POST /query`, `GET /sources`, `GET /health`.
 - [ ] Access key check (header) + per-user limit (for example 20 questions/hour).
 - [ ] Streamlit calls the API only: chat, highlighted sources, confidence bars, file-type filter.
-- [ ] Remove or disable upload/ingest from the hosted UI (ingest stays on the laptop).
+- [ ] Hosted uploads (changed 2026-12-08; was "ingest stays on the laptop"): uploads on the hosted app are converted and ingested on the VM.
+  - [ ] Upload endpoint in FastAPI (`POST /upload`): save to the VM's `data/`, convert, ingest; allowed file types and a size limit (e.g. 200 MB) set by the admin.
+  - [ ] Documents, PDFs, code, audio/video transcripts (Groq) are processed right away; the file is searchable as soon as its text is ingested.
+  - [ ] Image and silent-video descriptions run in a background job queue (one at a time, self-hosted Qwen-VL first): the file is marked "description pending", then re-converted and re-ingested when the description is ready.
+  - [ ] "Description pending" fallback: if no vision model answers, keep OCR text and the pending flag; `python -m converter --fill-captions` (laptop or VM) fills them in later and re-ingests only those files.
+  - [ ] Status in the UI per upload: converting / ingested / description pending / failed (with the reason).
+  - [ ] Only signed-in users can upload; per-user daily upload limit; admins can delete any file, users only their own.
+  - [ ] Large batches and long videos stay on the laptop (`python -m converter` + `python -m ingest`).
 - [ ] Latency: cache the health/diagnostics check for 30 s (`st.cache_data(ttl=30)`), not on every click.
 - [ ] Latency: cache the session and ingested-file lists; refresh only after an upload, delete or new chat.
 - [ ] Latency: put the chat area in `st.fragment` so chat interactions don't re-run the whole page.
