@@ -22,7 +22,9 @@ WHISPER_LOCAL_MODEL = os.getenv("WHISPER_LOCAL_MODEL", "small")
 VISION_MODEL = os.getenv("VISION_MODEL", "")  # LM Studio id of the vision model; empty = skip LM Studio
 VISION_PROVIDER = os.getenv("VISION_PROVIDER", "local")  # local = LM Studio first; api = OpenRouter first
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
-OPENROUTER_VISION_MODEL = os.getenv("OPENROUTER_VISION_MODEL", "qwen/qwen2.5-vl-3b-instruct:free")
+# Comma-separated, tried in order: free models get retired, so keep a backup in the list
+OPENROUTER_VISION_MODELS = [m.strip() for m in os.getenv(
+    "OPENROUTER_VISION_MODEL", "google/gemma-4-26b-a4b-it:free,google/gemma-4-31b-it:free").split(",") if m.strip()]
 AUDIO_CHUNK_SECONDS = 1200  # 20-minute mp3 pieces stay far below Groq's upload size limit
 TRANSCRIPT_BLOCK_SECONDS = 60  # one Markdown heading (with timestamps) per ~minute of speech
 VIDEO_FRAMES = os.getenv("VIDEO_FRAMES", "auto")  # auto = describe frames only for silent videos; always; never
@@ -122,18 +124,18 @@ _disabled_vision = set()  # providers that failed with a quota/connection error 
 
 
 def _vision_providers():
-    """Ordered (name, base_url, api_key, model) to try: LM Studio and/or OpenRouter."""
+    """Ordered (name, base_url, api_key, model) to try: LM Studio and/or OpenRouter models."""
     import config
-    local = ("lmstudio", config.LM_STUDIO_BASE_URL, "lm-studio", VISION_MODEL) if VISION_MODEL else None
+    local = [("lmstudio", config.LM_STUDIO_BASE_URL, "lm-studio", VISION_MODEL)] if VISION_MODEL else []
     key = os.getenv("OPENROUTER_API_KEY")
-    online = ("openrouter", OPENROUTER_BASE_URL, key, OPENROUTER_VISION_MODEL) if key else None
-    order = [online, local] if VISION_PROVIDER == "api" else [local, online]
-    return [p for p in order if p and p[0] not in _disabled_vision]
+    online = [("openrouter", OPENROUTER_BASE_URL, key, m) for m in OPENROUTER_VISION_MODELS] if key else []
+    order = online + local if VISION_PROVIDER == "api" else local + online
+    return [p for p in order if p[0] not in _disabled_vision and p[3] not in _disabled_vision]
 
 
 def _caption(image_bytes, path):
     """Return (description, model) or (None, None). Falls back provider by provider, then to OCR only."""
-    from openai import OpenAI, APIConnectionError, RateLimitError
+    from openai import OpenAI, APIConnectionError, NotFoundError, RateLimitError
     ext = os.path.splitext(path)[1].lower().lstrip(".")
     mime = "jpeg" if ext in ("jpg", "jpeg") else ext
     url = f"data:image/{mime};base64,{base64.b64encode(image_bytes).decode()}"
@@ -153,6 +155,9 @@ def _caption(image_bytes, path):
         except (RateLimitError, APIConnectionError) as e:
             _disabled_vision.add(name)  # daily limit hit or LM Studio not running: stop trying it this run
             _warn(f"{name} vision unavailable ({type(e).__name__}); trying the next option")
+        except NotFoundError:
+            _disabled_vision.add(model)  # model retired or renamed: skip it for the rest of the run
+            _warn(f"{name} model '{model}' not found; trying the next option")
         except Exception as e:  # noqa: BLE001 - one bad image must not stop the batch
             _warn(f"{name} could not describe {os.path.basename(path)} ({type(e).__name__}: {e})")
     return None, None
