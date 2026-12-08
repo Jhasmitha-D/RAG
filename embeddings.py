@@ -24,7 +24,21 @@ def _st_model():
     if _model is None:
         from sentence_transformers import SentenceTransformer
         print(f"Loading embedding model {ST_MODEL} (first run downloads it)...", file=sys.stderr)
-        _model = SentenceTransformer(ST_MODEL, revision=REVISION, trust_remote_code=True, device="cpu")
+        # Transformers 5 has NomicBERT built in, and nomic's own bundled code no longer runs on it
+        # ("no attribute get_extended_attention_mask"). Try the built-in version first.
+        errors = []
+        for remote_code in (False, True):
+            try:
+                _model = SentenceTransformer(ST_MODEL, revision=REVISION, trust_remote_code=remote_code, device="cpu")
+                _model.encode([QUERY_PREFIX + "test"])  # fail here, not on the first real question
+                print(f"Embedding model loaded ({'bundled' if remote_code else 'built-in'} model code).", file=sys.stderr)
+                break
+            except Exception as e:  # noqa: BLE001
+                _model = None
+                errors.append(f"{'bundled' if remote_code else 'built-in'} code: {type(e).__name__}: {e}")
+        if _model is None:
+            raise RuntimeError("Could not load the embedding model. " + " | ".join(errors) +
+                               " | Fix: pip install \"transformers<5\"")
     return _model
 
 
