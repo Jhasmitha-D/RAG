@@ -98,7 +98,8 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
 - [x] Converter skips a file when its Markdown already exists in `data/markdown/` with the same source hash (read from the front matter; manifest file removed). `--force` reconverts.
 - [x] Ingest skips a file when the database already holds that exact version (new `content_hash` column); changed files are replaced. `--force` re-ingests.
 - [x] Reset for one file, a set of files/folders, or everything: `python -m ingest --reset ...` / `--reset-all` (database), `python -m converter --reset ...` / `--reset-all` (Markdown); app sidebar **Reset data** does both.
-- [ ] Clear old rows and rebuild: `python -m ingest --reset-all` -> `python -m converter` -> `python -m ingest`.
+- [x] Deleted the old test PDFs from `data/` (two novels, ARES-BG.pdf, brief.pdf); `samples/` is the test corpus for now.
+- [ ] Clear old rows and rebuild: `python -m ingest --reset-all` -> `python -m converter samples --force` -> `python -m ingest`.
 
 ## Phase 4: Ingest (`ingest/`, laptop)
 
