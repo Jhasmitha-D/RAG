@@ -6,10 +6,15 @@ From the current state of this repo to a hosted app. Tick each box as you go.
 
 | Part | Runs on |
 |---|---|
-| Conversion, tags, summaries, embeddings, upload | Laptop (offline batch) |
+| Large batches: conversion, tags, summaries, embeddings, upload | Laptop (LM Studio + Groq) |
+| Hosted uploads: conversion, tags (Groq), embeddings, upload | Oracle VM |
 | Database (Postgres + pgvector) | Supabase |
 | API (FastAPI) + UI (Streamlit) + query embedding + reranker + NLI verifier | Oracle Always Free VM (ARM, 2 OCPU / 12 GB) |
+| Image / silent-video descriptions | Laptop: LM Studio Qwen2.5-VL; VM: self-hosted Qwen2.5-VL (llama.cpp) -> OpenRouter free models -> OCR only |
+| Transcription | Groq Whisper (fallback: local faster-whisper) |
 | Answer generation | Groq (OpenAI-compatible API) |
+
+**Documents are shared:** every signed-in user searches the same corpus (non-commercial project). **Original files are never downloadable through the UI or API**: answers show cited excerpts, page/slide/timestamp and descriptions only.
 
 **Supported inputs:** documents (PDF, DOCX, PPTX, XLSX, HTML, TXT, MD), images, audio, video, code (`.c`, `.py`, `.java`, `.js`, ...).
 
@@ -48,12 +53,12 @@ From the current state of this repo to a hosted app. Tick each box as you go.
   eval/        # test set + benchmarks
   tests/
   ```
-- [x] Replace `sources.py` with a folder argument: `python -m ingest [files/folders]` (default `data/`, recursive). Removed `sources.py` and the app's write to it; one failed file no longer stops the batch.
+- [x] Replace `sources.py` with a folder argument: `python -m ingest [files/folders]` (default `data/`, recursive; later changed to `data/markdown/`, the converter's output). Removed `sources.py` and the app's write to it; one failed file no longer stops the batch.
 
 ## Phase 2: Check laptop hardware
 
 - [x] Check for an NVIDIA GPU. Result: **no NVIDIA GPU**; only Intel Iris Xe (integrated). Laptop is treated as **CPU only**.
-- [x] Choose model sizes: **CPU-only column** below. faster-whisper `small` (`int8`); OCR kept for images; image captions with Moondream (optional, slow) or skipped; tags/summaries with the 3B model on CPU as an overnight batch. Both optional speed-ups accepted (items below).
+- [x] Choose model sizes: **CPU-only column** below. faster-whisper `small` (`int8`); OCR kept for images; image captions with Moondream (optional, slow) or skipped (later: Moondream failed, replaced by Qwen2.5-VL-3B, see Phase 3); tags/summaries with the 3B model on CPU as an overnight batch. Both optional speed-ups accepted (items below).
 
 | | NVIDIA GPU | CPU only |
 |---|---|---|
@@ -82,7 +87,7 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
   - [x] Silent videos (no audio track, found when testing `OD-Pass_demo_edited.mp4`): up to 20 evenly spaced frames, each described by the vision model + OCR, with a `## [hh:mm:ss] Frame` heading. `VIDEO_FRAMES=auto|always|never`.
   - [x] Code: fenced block tagged with the language; Python split into one section per top-level function/class.
 - [x] YAML front matter per file: `source`, `type`, `hash`, `pages`/`slides`/`duration_seconds`/`language`, `converted_at`.
-- [x] Skip files whose hash is unchanged (`data/markdown/.manifest.json`, saved after each file so stopped runs resume); log failures to `errors.log` and continue.
+- [x] Skip files whose hash is unchanged (first via `.manifest.json`; later replaced by the hash in each Markdown file's front matter, see below); files are written one by one so stopped runs resume; log failures to `errors.log` and continue.
 - [x] Parallel workers for documents; images, audio and video one at a time.
 - [x] Output to `data/markdown/` (`a.pdf` -> `a.pdf.md`, sub-folders kept).
 - [x] Ingest now reads `data/markdown/` by default and strips the front matter; the app's upload converts first, then ingests, and accepts all supported types.
@@ -111,22 +116,28 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
 - [ ] Chunk on Markdown headings, then by size (keep the existing word-boundary logic).
 - [ ] Store per chunk: source, type, page/slide/timestamp, chunk index.
 - [ ] **One-line tag** per chunk using the local 3B model.
-- [ ] Add `--provider local|api` to ingest: `local` = LM Studio (default), `api` = Groq for faster tagging/summaries (and `whisper-large-v3-turbo` transcription) on small batches; fall back to local on HTTP 429.
+- [ ] Add `--provider local|api` to ingest (tags and summaries only; transcription is the converter's `--provider`): `local` = LM Studio (laptop default), `api` = Groq (VM default, laptop option). On the laptop, Groq 429 falls back to LM Studio; on the VM (no LM Studio) the file is ingested **untagged** with `tagged=false` and tagged later by a background job.
 - [ ] **Validate tags:** NLI check (chunk entails tag) + embedding similarity + format rules; regenerate once; otherwise mark `unverified`. Store `tag_confidence`.
 - [ ] **Summary layer:** section and file summaries, stored as chunks with `level = section | file`.
 - [ ] **Embeddings:** `nomic-embed-text-v1.5` through `sentence-transformers` (or `fastembed`) on both laptop and VM, not the LM Studio GGUF version, so both sides produce the same vectors. Use the `search_document:` and `search_query:` prefixes.
 - [ ] Batch the embedding calls.
+- [ ] Switching from LM Studio's nomic (GGUF) to `sentence-transformers` changes the vectors: after the switch, run `python -m ingest --reset-all` and re-ingest everything once.
+- [ ] Duplicates: skip a file whose content hash already exists under another path (e.g. the same file uploaded on laptop and VM).
 - [ ] Upload to Supabase in one transaction per file (delete old rows for that source first, as now).
 
 ## Phase 5: Database (Supabase)
 
 - [ ] Create a Supabase project; copy the connection string into `.env`.
 - [ ] `create extension if not exists vector;`
-- [ ] Table columns: `id, source_path, file_type, level, location, chunk_index, content, tag, tag_confidence, embedding vector(768), tsv tsvector`.
+- [ ] `documents` columns: `id, source_path, original_name, file_type, level, location, chunk_index, content, tag, tag_confidence, tagged, caption_pending, content_hash, uploaded_by, created_at, embedding vector(768), tsv tsvector`.
+- [ ] Other tables: `chat_sessions` (exists), `users`, `admins`, `settings`, `models` (registry), `jobs` (background queue), `usage` (per-user quotas), `answer_cache` (semantic cache).
+- [ ] Schema migrations kept as numbered SQL files (`db/migrations/`), applied by one command on laptop and VM.
+- [ ] Move existing local data to Supabase (or re-ingest `samples/` there).
 - [ ] Indexes: HNSW on `embedding` (cosine), GIN on `tsv`.
 - [ ] Latency: local `.env` uses `DB_HOST=127.0.0.1`, not `localhost` (avoids the Windows IPv6 lookup delay on every connection).
 - [ ] Latency: one shared connection pool (`psycopg-pool`, created once with `st.cache_resource` / at API start-up) instead of a new connection per query.
 - [ ] Check the free tier's storage limit and inactivity pause rules; note them in the README.
+- [ ] Check Supabase's connection options: the direct database address may be IPv6-only on the free plan; the Oracle VM uses IPv4, so use the connection-pooler address if needed (verify in the Supabase dashboard).
 - [ ] Test: run ingest from the laptop on `samples/` against Supabase.
 
 ## Phase 6: Retrieval (`retrieval/`)
@@ -139,22 +150,32 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
 
 ## Phase 7: Agentic and explainable answering (`agents/`, `explain/`)
 
-- [ ] LLM client reads `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY` from `.env` (Groq in the cloud, LM Studio locally).
 - [ ] Latency: create the OpenAI client once and reuse it (not one per question).
-- [ ] Provider adapter: one OpenAI-compatible client for Groq, OpenRouter and LM Studio (base URL + key + model); provider quirks handled in one place.
+- [ ] Provider adapter: one OpenAI-compatible client for Groq, OpenRouter, LM Studio and the self-hosted server (base URL + key + model from `.env`: `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY`); provider quirks handled in one place.
 - [ ] Model registry (`models` table): provider, model id, capabilities (vision, JSON output, reasoning setting, context length, max output), cost tier (free/paid), allowed roles. Requests adapt to the model's capabilities (e.g. skip JSON mode or `reasoning_effort` where unsupported).
 - [ ] Test call before a model is enabled; on runtime errors fall back to the default model.
-- [ ] One call with a fixed system prompt, structured JSON output `{answer_sentences: [{text, chunk_ids}]}`, `temperature=0`, `max_tokens≈400`.
+- [ ] Daily model check: list each provider's models; mark retired ones (404) unavailable and tell the admin, as happened with OpenRouter's free Qwen2.5-VL.
+- [ ] One call with a fixed system prompt, structured JSON output `{answer_sentences: [{text, chunk_ids}]}`, `temperature=0`; output budget from the model registry (about 400 tokens of answer, more for reasoning models like gpt-oss, with `reasoning_effort="low"`; empty replies fall back to the next model).
 - [ ] Verifier: NLI model (`deberta-v3-small` NLI or MiniLM NLI) scores each sentence against its cited chunks.
 - [ ] If groundedness is below the threshold: retry once with more context; otherwise return "low confidence."
 - [ ] Explainability output: source highlights, page/slide/timestamp, rerank score, tag confidence, per-sentence and overall confidence.
-- [ ] Semantic cache: store question embedding + answer; reuse when similarity is above the threshold.
+- [ ] Semantic cache: store the **standalone** question's embedding + answer; reuse when similarity is above the threshold and the corpus hasn't changed: the whole cache is cleared on any upload, delete or reset, and keyed by the file filter used.
+- [ ] Prompt-injection guard: retrieved text goes in a clearly marked "documents" block that the system prompt says is data, never instructions; the answer may not follow instructions found in documents.
+- [ ] No reproduction of originals: answers summarise and quote short excerpts only (a limit on verbatim quote length in the prompt and a post-check).
+
+**Chat history (follow-up questions)**
+- [ ] Question rewriting: when the chat has earlier turns and the question looks like a follow-up (pronouns, "it/that/the second one", very short), one small LLM call turns history + question into a standalone question; that is what gets searched. Plain new questions skip this call.
+- [ ] Short history in the answer prompt: the last 2-3 turns (question + short answer), so replies stay consistent.
+- [ ] Long chats: older turns are replaced by a running summary, updated every few turns, so the prompt stays small.
+- [ ] Carry-over: chunks cited in the previous answer get a small ranking boost for the next question.
+- [ ] Explainability: show "Searched for: <standalone question>" under each answer.
+- [ ] Token budget check: the rewrite adds roughly 300 tokens per follow-up; fits the Groq budget (about 600K tokens/day).
 - [ ] Fallback chain on HTTP 429: second Groq model, then another provider, then a friendly "limit reached" message.
 
 ## Phase 8: API and UI
 
-- [ ] FastAPI endpoints: `POST /query`, `GET /sources`, `GET /health`.
-- [ ] Access key check (header) + per-user limit (for example 20 questions/hour).
+- [ ] FastAPI endpoints: `POST /query`, `GET /sources` (names, types and counts only), `GET /health`, `POST /upload`. **No endpoint serves original files**; the `data/` folder is never exposed by the web server.
+- [ ] Per-user limits, one rule set (admin-editable): questions per day (e.g. 100) and per minute (e.g. 5), uploads per day; signed-in users only (Google sign-in below replaces the earlier access-key idea).
 - [ ] Streamlit calls the API only: chat, highlighted sources, confidence bars, file-type filter.
 - [ ] Hosted uploads (changed 2026-12-08; was "ingest stays on the laptop"): uploads on the hosted app are converted and ingested on the VM.
   - [ ] Upload endpoint in FastAPI (`POST /upload`): save to the VM's `data/`, convert, ingest; allowed file types and a size limit (e.g. 200 MB) set by the admin.
@@ -162,7 +183,10 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
   - [ ] Image and silent-video descriptions run in a background job queue (one at a time, self-hosted Qwen-VL first): the file is marked "description pending", then re-converted and re-ingested when the description is ready.
   - [ ] "Description pending" fallback: if no vision model answers, keep OCR text and the pending flag; `python -m converter --fill-captions` (laptop or VM) fills them in later and re-ingests only those files.
   - [ ] Status in the UI per upload: converting / ingested / description pending / failed (with the reason).
-  - [ ] Only signed-in users can upload; per-user daily upload limit; admins can delete any file, users only their own.
+  - [ ] Only signed-in users can upload; per-user daily upload limit. All uploads join the shared corpus; `uploaded_by` is recorded; admins can delete any file, users only their own.
+  - [ ] Originals are stored only on the VM and are not downloadable; the UI shows the file name, type, uploader and status.
+  - [ ] Conversion limits: per-file timeout and memory/CPU limits for the converter, so a broken PDF or video can't hang the server.
+  - [ ] Deleting a file removes its original, Markdown and database rows.
   - [ ] Large batches and long videos stay on the laptop (`python -m converter` + `python -m ingest`).
 - [ ] Latency: cache the health/diagnostics check for 30 s (`st.cache_data(ttl=30)`), not on every click.
 - [ ] Latency: cache the session and ingested-file lists; refresh only after an upload, delete or new chat.
@@ -191,6 +215,7 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
 - [ ] `admins` table: admins add/remove admin emails from the Admin page; signing in with a listed email gives admin rights automatically. The last admin can't be removed.
 - [ ] Optional sign-in allow-list (invited emails or a domain) so strangers can't use the free quota.
 - [ ] FastAPI verifies the Google ID token on every request and reads the email from the token, never from the browser.
+- [ ] Check in the current Streamlit docs how to pass the ID token to the API (it may need a token-exposure setting in `secrets.toml`).
 
 **Settings classification**
 - [ ] Secret (never shown in the UI, not even to admins): DB password, Supabase URL, Groq/OpenRouter keys, OAuth secrets. Stay in the VM's `.env`; optional write-only "replace key" field stores it encrypted in the DB with a master key from `.env`.
@@ -200,12 +225,13 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
 - [ ] Admin page: settings, admins, allowed models, per-user quotas, usage.
 
 **Users' own models (bring your own key)**
-- [ ] Shared default: the project's Groq/OpenRouter keys, free allowed models only, per-user daily quota.
+- [ ] Shared default: the project's Groq/OpenRouter keys, free allowed models only, the per-user limits above.
 - [ ] A user may add their own Groq/OpenRouter key (stored encrypted, or session-only) and pick any model it allows, including paid ones (billed to them). Test call before saving; fall back to the default model on errors.
 
 ## Phase 9: Evaluation (`eval/`)
 
-- [ ] Test set: 50–100 questions with expected sources, covering every file type.
+- [ ] Evaluation corpus: extend `samples/` with more shareable files (public-domain or your own) so 50-100 good questions are possible.
+- [ ] Test set: 50–100 questions with expected sources, covering every file type, plus multi-turn follow-up questions.
 - [ ] RAGAS: faithfulness, answer relevancy, context recall.
 - [ ] Hand-check 50 random tags; record the accuracy.
 - [ ] Latency: average and p95 per stage.
@@ -214,9 +240,10 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
 
 ## Phase 10: Tests, Docker, CI
 
-- [ ] pytest: one converter test per file type, chunker, router, API with the LLM mocked.
+- [ ] pytest: one converter test per file type, chunker, router, API with the LLM mocked, question rewriting, sign-in and roles, upload limits, the "no original download" rule, and the main UI states.
 - [ ] `Dockerfile` for the API + UI; check it builds for **arm64** (the Oracle VM is ARM).
-- [ ] `docker-compose.yml`: `api`, `ui` (local profile adds Postgres + pgvector).
+- [ ] Docker image includes ffmpeg, RapidOCR (onnxruntime), MarkItDown, faster-whisper and PyMuPDF; check each installs and runs on **arm64**.
+- [ ] `docker-compose.yml`: `api`, `ui`, `vision` (llama.cpp, internal network only) and a `worker` for background jobs; local profile adds Postgres + pgvector.
 - [ ] GitHub Actions: lint (`ruff`) + pytest on every push; build the image.
 
 ## Phase 11: Oracle VM setup
@@ -227,8 +254,8 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
 - [ ] Choose HTTPS access:
   - [ ] Cloudflare Tunnel (no open ports needed), **or**
   - [ ] Caddy reverse proxy with a domain; open ports 80/443 in both the OCI security list and the VM firewall (`iptables`).
-- [ ] Copy `.env` to the VM (never commit it): Supabase URL, Groq key, access key.
-- [ ] Add `OPENROUTER_API_KEY` and `VISION_PROVIDER=api` to the VM's `.env` (no LM Studio in the cloud).
+- [ ] Copy `.env` to the VM (never commit it): Supabase URL, Groq key, `INGEST_PROVIDER=api` (tags via Groq).
+- [ ] Add `OPENROUTER_API_KEY` and `VISION_PROVIDER=selfhosted` to the VM's `.env` (order: self-hosted -> OpenRouter -> OCR only; no LM Studio in the cloud).
 - [ ] Add `ADMIN_EMAIL`, a random `SECRETS_MASTER_KEY` (encrypts stored keys) and `.streamlit/secrets.toml` (Google OAuth) on the VM; add the VM's HTTPS address as an OAuth redirect URL.
 
 **Embedding and helper models on the VM (nomic, reranker, NLI)**
@@ -263,10 +290,16 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
 - [ ] Check `/health`, then run 5 test questions from your phone.
 - [ ] Set `restart: unless-stopped`; check logs with `docker compose logs -f`.
 - [ ] Run the eval set against the hosted app; add hosted latency to `eval/results.md`.
+- [ ] Check Google sign-in end to end on the HTTPS address (redirect URL, admin detection).
+- [ ] Logging: structured JSON logs with the error reference IDs; Docker log rotation (`max-size`, `max-file`).
+- [ ] Uptime check on `/health` (a free external monitor) with an email alert.
 
 ## Phase 13: Ongoing use
 
-- [ ] Add files: on the laptop run `python -m ingest <folder>` (uploads to Supabase). Nothing to redeploy.
+- [ ] Add files: small ones through the hosted app; large batches on the laptop with `python -m converter <folder>` then `python -m ingest` (both write to Supabase). Nothing to redeploy.
+- [ ] Backups: weekly `pg_dump` of Supabase (the free plan has no point-in-time recovery) and of the VM's uploaded originals, kept off the VM.
+- [ ] Storage: watch VM disk (about 50 GB boot volume) and Supabase storage; alert at 80%.
+- [ ] Watch OpenRouter's free-model counter and the model check results.
 - [ ] Update code: push to GitHub → on the VM run `git pull && docker compose up -d --build`.
 - [ ] Watch Groq usage on its Limits page.
 
@@ -275,5 +308,6 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
 - [ ] Architecture diagram, setup for local and cloud, `.env.example`.
 - [ ] Benchmark and ablation tables from `eval/results.md`.
 - [ ] Design decisions: small-model strategy, hybrid retrieval, tag validation, NLI verifier.
-- [ ] Live link (access key on request) + screenshots.
+- [ ] Live link (Google sign-in; allow-list invites on request) + screenshots.
 - [ ] Resume line with the measured numbers.
+- [ ] `LICENSE`: a non-commercial licence for the code, plus notices for the Qwen2.5-VL and Gemma model licences.
