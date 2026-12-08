@@ -56,6 +56,13 @@ From the current state of this repo to a hosted app. Tick each box as you go.
   ```
 - [x] Replace `sources.py` with a folder argument: `python -m ingest [files/folders]` (default `data/`, recursive; later changed to `data/markdown/`, the converter's output). Removed `sources.py` and the app's write to it; one failed file no longer stops the batch.
 
+**Local start/stop scripts (follow-up, added 2026-12-08)**
+- [ ] `start.bat` / `start.sh`: activate `.venv` first (today they run the system Python, which lacks the project's packages).
+- [ ] Startup checks, as warnings: `.env` exists, `GROQ_API_KEY` set, `ffmpeg` on PATH, optional `OPENROUTER_API_KEY`.
+- [ ] LM Studio check: no longer asks for the embedding model (embeddings run in Python); says LM Studio is needed for chat answers (until Phase 7) and as the vision / tag fallback.
+- [ ] `stop.bat`: fix `if !errorlevel! eq 0` -> `equ`; ignore stale process IDs from an old `.rag_pids`.
+- [ ] Mirror the changes in `start.sh` / `stop.sh`.
+
 ## Phase 2: Check laptop hardware
 
 - [x] Check for an NVIDIA GPU. Result: **no NVIDIA GPU**; only Intel Iris Xe (integrated). Laptop is treated as **CPU only**.
@@ -207,6 +214,7 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
 ## Phase 8: API and UI
 
 - [ ] FastAPI endpoints: `POST /query`, `GET /sources` (names, types and counts only), `GET /health`, `POST /upload`. **No endpoint serves original files**; the `data/` folder is never exposed by the web server.
+- [ ] Start scripts also start the FastAPI backend (and the background worker) and stop them in `stop.bat` / `stop.sh`.
 - [ ] Per-user limits, one rule set (admin-editable): questions per day (e.g. 100) and per minute (e.g. 5), uploads per day; signed-in users only (Google sign-in below replaces the earlier access-key idea).
 - [ ] Streamlit calls the API only: chat, highlighted sources, confidence bars, file-type filter.
 - [ ] Hosted uploads (changed 2026-12-08; was "ingest stays on the laptop"): uploads on the hosted app are converted and ingested on the VM.
@@ -279,6 +287,7 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
 - [ ] Docker image includes ffmpeg, RapidOCR (onnxruntime), MarkItDown, faster-whisper and PyMuPDF; check each installs and runs on **arm64**.
 - [ ] `docker-compose.yml`: `api`, `ui`, `vision` (llama.cpp, internal network only) and a `worker` for background jobs; local profile adds Postgres + pgvector.
 - [ ] GitHub Actions: lint (`ruff`) + pytest on every push; build the image.
+- [ ] On the VM, `docker compose` replaces the start/stop scripts; the scripts stay for local Windows use.
 
 ## Phase 11: Oracle VM setup
 
