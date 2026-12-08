@@ -34,6 +34,13 @@ Reply with JSON only: {"tags": [{"id": 1, "line": "...", "keywords": ["...", "..
 
 """
 _GENERIC = re.compile(r"^(this|the) (excerpt|text|section|chunk|document|passage)\b", re.I)
+_GENERIC_START = re.compile(r"^(this|the) (excerpt|text|section|chunk|document|passage)\s+(is about\s+)?", re.I)
+
+
+def _repair(line):
+    """'The excerpt lists X' -> 'Lists X': models often ignore the instruction, the rest is usually fine."""
+    fixed = _GENERIC_START.sub("", line.strip(), count=1)
+    return fixed[:1].upper() + fixed[1:] if fixed != line.strip() and fixed else line.strip()
 
 
 def _warn(msg):
@@ -163,14 +170,16 @@ def _missing_facts(line, text):
     """Numbers, names and terms in the tag that the chunk (with its heading) does not contain.
     Names/terms = words with a capital letter (except the first word), or with a digit (CO2, NADPH)."""
     source = _norm(text)
-    source_numbers = {n.replace(",", "") for n in _NUMBER.findall(source)}
-    missing = [n for n in _NUMBER.findall(line) if n.replace(",", "") not in source_numbers]
+    # Compare digit groups, so 3.38.22 in the source matches 3:38:22 in the tag
+    source_digits = set(re.findall(r"\d+", source))
+    missing = [n for n in _NUMBER.findall(line) if not set(re.findall(r"\d+", n)) <= source_digits]
     words = _WORD.findall(line.translate(_HYPHENS))
     for i, w in enumerate(words):
         if (i > 0 and any(c.isupper() for c in w)) or any(c.isdigit() for c in w):
             low = w.lower()
             variants = {low, low.rstrip("s"), low.replace("-", ""), low.replace("-", " ")}
-            if not any(v and v in source for v in variants):
+            # whole words only, so a garbled name like "atsApp" doesn't match inside "WhatsApp"
+            if not any(v and re.search(rf"(?<![a-z0-9]){re.escape(v)}(?![a-z0-9])", source) for v in variants):
                 missing.append(w)
     return missing
 
@@ -188,6 +197,7 @@ def check(texts, tags, chunk_vectors):
     line_vectors = [embeddings.embed_query(tags[i]["line"]) for i in idx]
     for n, i in enumerate(idx):
         t = tags[i]
+        t["line"] = _repair(t["line"])
         t["keywords"] = _keep_keywords(t["keywords"], texts[i])
         t["missing"] = _missing_facts(t["line"], texts[i])
         t["similarity"] = round(_cosine(line_vectors[n], chunk_vectors[i]), 3)
