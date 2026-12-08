@@ -95,6 +95,7 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
 - [x] Laptop check 1 (online vision): fallback chain worked (LM Studio off -> OpenRouter 404, model retired -> OCR only, no failure).
 - [x] Laptop check 2: both Gemma models returned 429 "Provider returned error" (Google's shared free pool busy; account quota fine); file still converted with OCR only.
 - [ ] Laptop check 3: with LM Studio closed, convert one image and confirm a `caption_model` from the OpenRouter list.
+- [ ] Self-hosted vision provider: `VISION_SELFHOSTED_URL` (e.g. `http://127.0.0.1:8080/v1`) + `VISION_SELFHOSTED_MODEL`; order on the VM: self-hosted -> OpenRouter free models -> OCR only. Same OpenAI-compatible code path, no new client.
 - [x] Laptop test: `python -m converter samples`: all 10 samples converted (PDF, DOCX, PPTX, XLSX, MD, PY, PNG with Qwen-VL description, WhatsApp voice note via Groq, 9-minute silent video with 20 frame descriptions in ~12 min, about 36 s per frame).
 - [x] Clean up OCR noise (`clean_ocr` in `converter/handlers.py`): drops hash-like tokens (long hex strings, short hex fragments like `c14f`), lines with fewer than 3 letters/digits, and repeated lines. Applies to PDFs, images and video frames. Re-run with `python -m converter --force` to apply to files already converted.
 - [x] Converter skips a file when its Markdown already exists in `data/markdown/` with the same source hash (read from the front matter; manifest file removed). `--force` reconverts.
@@ -207,6 +208,23 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
 - [ ] Copy `.env` to the VM (never commit it): Supabase URL, Groq key, access key.
 - [ ] Add `OPENROUTER_API_KEY` and `VISION_PROVIDER=api` to the VM's `.env` (no LM Studio in the cloud).
 - [ ] Add `ADMIN_EMAIL`, a random `SECRETS_MASTER_KEY` (encrypts stored keys) and `.streamlit/secrets.toml` (Google OAuth) on the VM; add the VM's HTTPS address as an OAuth redirect URL.
+
+**Self-hosted vision model on the VM (Qwen2.5-VL-3B, llama.cpp)**
+- [x] License check: Qwen2.5-VL-3B's licence allows research / non-commercial use; this project is non-commercial (confirmed by owner, 2026-12-08). If it ever becomes commercial, switch to Gemma 3 4B (same two-file GGUF setup).
+- [ ] Check RAM budget before starting: Qwen2.5-VL-3B Q4_K_M ~3-4 GB + app models (nomic, reranker, NLI) ~2-3 GB + OS; must stay under 12 GB (`free -h`).
+- [ ] Look up the current llama.cpp server image tag and the `ggml-org/Qwen2.5-VL-3B-Instruct-GGUF` file names (they change between releases).
+- [ ] Create a models folder: `mkdir -p ~/models`.
+- [ ] Start the server (arm64 image), listening on localhost only, model downloaded from Hugging Face on first start:
+  ```bash
+  docker run -d --name vision --restart unless-stopped -p 127.0.0.1:8080:8080 \
+    -v ~/models:/root/.cache/llama.cpp ghcr.io/ggml-org/llama.cpp:server \
+    -hf ggml-org/Qwen2.5-VL-3B-Instruct-GGUF:Q4_K_M --host 0.0.0.0 --port 8080 -c 4096 -t 2
+  ```
+  (Or add it as a `vision` service in `docker-compose.yml` on the internal network, with no published port.)
+- [ ] Never open port 8080 in the OCI security list or the VM firewall; only the app on the VM talks to it.
+- [ ] Test: `curl http://127.0.0.1:8080/v1/models`, then convert `samples/calvin_cycle_diagram.png` with `VISION_PROVIDER=selfhosted` and time it (expected roughly a minute per image on 2 OCPUs; record the real figure).
+- [ ] Add to the VM's `.env`: `VISION_SELFHOSTED_URL=http://127.0.0.1:8080/v1` (or `http://vision:8080/v1` inside Compose), `VISION_SELFHOSTED_MODEL=<id from /v1/models>`.
+- [ ] Watch memory and CPU while the app answers questions during a conversion (`docker stats`); if answers slow down too much, limit the vision container (`--cpus 1`) or run conversions at quiet times.
 
 ## Phase 12: Deploy
 
