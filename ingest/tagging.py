@@ -43,6 +43,39 @@ def _repair(line):
     return fixed[:1].upper() + fixed[1:] if fixed != line.strip() and fixed else line.strip()
 
 
+MAX_WAIT_SECONDS = float(os.getenv("RATE_LIMIT_MAX_WAIT", "60"))  # wait out per-minute limits up to this long
+
+
+def _retry_after(error):
+    """Seconds Groq asks us to wait, from the Retry-After header or 'try again in 7.5s' in the message."""
+    headers = getattr(getattr(error, "response", None), "headers", None) or {}
+    try:
+        if headers.get("retry-after"):
+            return float(headers["retry-after"])
+    except (TypeError, ValueError):
+        pass
+    m = re.search(r"try again in (?:(\d+)h)?(?:(\d+)m(?!s))?(?:([\d.]+)s)?(?:([\d.]+)ms)?", str(error))
+    if not m or not any(m.groups()):
+        return None
+    h, mins, secs, ms = (float(x) if x else 0.0 for x in m.groups())
+    return h * 3600 + mins * 60 + secs + ms / 1000
+
+
+def call_with_wait(fn):
+    """Run fn(); on a short (per-minute) rate limit, wait as told and try once more. Long limits raise."""
+    import time
+    from openai import RateLimitError
+    try:
+        return fn()
+    except RateLimitError as e:
+        wait = _retry_after(e)
+        if wait is None or wait > MAX_WAIT_SECONDS:
+            raise
+        print(f"  rate limit: waiting {wait:.0f}s, then retrying", file=sys.stderr)
+        time.sleep(wait + 1)
+        return fn()
+
+
 def _warn(msg):
     print(f"  warning: {msg}", file=sys.stderr)
 
@@ -101,7 +134,7 @@ def generate(texts):
         for start in range(0, len(todo), batch):
             part = todo[start:start + batch]
             try:
-                found = _ask(provider, [texts[i] for i in part])
+                found = call_with_wait(lambda: _ask(provider, [texts[i] for i in part]))
             except (APIConnectionError, AuthenticationError) as e:
                 _disabled.add(name)  # LM Studio not running / bad key: skip this provider for the run
                 _warn(f"{name} unavailable for tagging ({type(e).__name__}); trying the next option")

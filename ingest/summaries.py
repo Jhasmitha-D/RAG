@@ -40,7 +40,8 @@ def _complete(prompt, max_tokens):
             request["max_tokens"] += 1500
         try:
             client = OpenAI(base_url=base_url, api_key=key, max_retries=0, timeout=120)
-            text = (client.chat.completions.create(**request).choices[0].message.content or "").strip()
+            reply = tagging.call_with_wait(lambda: client.chat.completions.create(**request))
+            text = (reply.choices[0].message.content or "").strip()
             if text:
                 return tagging._repair(text), f"{name}:{model}"
         except (APIConnectionError, AuthenticationError):

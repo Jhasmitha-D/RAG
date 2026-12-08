@@ -144,7 +144,13 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
 - [x] Duplicates: a file is skipped when another path already holds the same **original** content (new `source_hash` column = the converter's hash of the original file; Markdown hashes differ because the front matter differs). `--force` ingests anyway. Summary of the run shows the duplicate count.
 - [x] Laptop test 1: duplicate detection worked (first file seen is kept, so the copy `notes_copy.md` was kept and the original skipped; remove test copies before ingesting). Older rows now get their fingerprint filled in automatically.
 - [x] Fixes from test 1: summaries' sentence-initial words ("Key", "Finally", "Its") were flagged as invented names: only capitals that don't start a sentence count as names now, and the file name counts as part of the file. A model reply with no usable tags now prints a warning (pondweed got 0 tags silently while Groq was at its per-minute limit). Trade-off: an invented name at the very start of a sentence isn't caught by the rules.
-- [ ] Laptop test 2: remove the copy, rebuild, `--retag` if any chunks are untagged, then ask "Summarise the Calvin cycle slides" in the app. **Then Phase 4 is done.**
+- [x] Laptop test 2: rebuilt; 84 chunks + 8 file + 1 section summaries, all verified. One file (pondweed) had no summary: its tags failed during ingest and `--retag` didn't create summaries.
+- [x] **Automatic recovery (no user commands needed)** (decided 2026-12-08):
+  - Per-minute rate limits: wait as long as Groq says (Retry-After header or "try again in 7.5s"), up to 60 s (`RATE_LIMIT_MAX_WAIT`), then retry the same model; longer limits move to the next model.
+  - Catch-up after every ingest run and every app upload: missing tags are added, and files with no summary get one (built from their stored chunks and tags). Unverified tags are not retried automatically (that would spend the daily quota on chunks that keep failing); `--retag` still retries them by hand.
+  - `--retag` now also adds missing summaries.
+- [ ] VM: the background worker runs the same catch-up every 15 minutes (for daily limits), and the UI shows "tags pending" / "summary pending" until then (Phase 8 states).
+- [ ] Laptop test 3: `python -m ingest` (catch-up should add pondweed's summary on its own), then ask "Summarise the Calvin cycle slides" in the app. **Then Phase 4 is done.**
 - [ ] Upload to Supabase in one transaction per file (delete old rows for that source first, as now).
 
 ## Phase 5: Database (Supabase)
@@ -204,6 +210,7 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
 - [ ] Hosted uploads (changed 2026-12-08; was "ingest stays on the laptop"): uploads on the hosted app are converted and ingested on the VM.
   - [ ] Upload endpoint in FastAPI (`POST /upload`): save to the VM's `data/`, convert, ingest; allowed file types and a size limit (e.g. 200 MB) set by the admin.
   - [ ] Documents, PDFs, code, audio/video transcripts (Groq) are processed right away; the file is searchable as soon as its text is ingested.
+  - [ ] Background worker also runs `ingest.catch_up` every 15 minutes (missing tags and summaries after rate limits).
   - [ ] Image and silent-video descriptions run in a background job queue (one at a time, self-hosted Qwen-VL first): the file is marked "description pending", then re-converted and re-ingested when the description is ready.
   - [ ] "Description pending" fallback: if no vision model answers, keep OCR text and the pending flag; `python -m converter --fill-captions` (laptop or VM) fills them in later and re-ingests only those files.
   - [ ] Status in the UI per upload: converting / ingested / description pending / failed (with the reason).

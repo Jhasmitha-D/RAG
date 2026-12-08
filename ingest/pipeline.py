@@ -348,15 +348,69 @@ def collect_files(paths):
     # Same path style as the app's uploads (data/name.pdf) so database entries match
     return sorted({os.path.normpath(f).replace(os.sep, "/") for f in files})
 
-def retag(conn, batch=50):
+def resummarize(conn):
+    """Add summaries for files that have enough chunks but no file summary (e.g. a rate limit hit).
+    Built from the stored chunks and tags; returns the number of files fixed."""
+    from .summaries import FILE_MIN_CHUNKS, summarise_file
+    with conn.cursor() as cur:
+        cur.execute("""SELECT source_path FROM documents GROUP BY source_path
+                       HAVING count(*) FILTER (WHERE COALESCE(level, 'chunk') = 'chunk') >= %s
+                          AND NOT bool_or(level = 'file')""", (FILE_MIN_CHUNKS,))
+        paths = [r[0] for r in cur.fetchall()]
+    fixed = 0
+    for path in paths:
+        with conn.cursor() as cur:
+            cur.execute("""SELECT section, location, content, tag, tag_keywords, tag_status, tag_model, tag_confidence,
+                                  original_source, file_type, content_hash, source_hash, chunk_index
+                           FROM documents WHERE source_path = %s AND COALESCE(level, 'chunk') = 'chunk'
+                           ORDER BY chunk_index""", (path,))
+            rows = cur.fetchall()
+        pieces = [{"section": r[0] or "", "location": r[1] or "", "content": r[2]} for r in rows]
+        tags = [{"line": r[3], "keywords": (r[4] or "").split("; "), "status": r[5], "model": r[6],
+                 "confidence": r[7]} if r[3] else None for r in rows]
+        original, file_type, content_hash, source_hash = rows[0][8], rows[0][9], rows[0][10], rows[0][11]
+        summary_rows = summarise_file(os.path.basename(original or path), file_type, pieces, tags)
+        if not any(r["level"] == "file" for r in summary_rows):
+            continue
+        vectors = get_embeddings([f"{r['section']}\n{r['content']}" for r in summary_rows])
+        start = max(r[12] for r in rows) + 1
+        with conn.transaction():
+            with conn.cursor() as cur:
+                cur.execute("DELETE FROM documents WHERE source_path = %s AND level IN ('section', 'file')", (path,))
+                for n, (row, vector) in enumerate(zip(summary_rows, vectors)):
+                    check = row["tag"]
+                    cur.execute("""INSERT INTO documents (source_path, chunk_index, content, embedding, content_hash,
+                                   source_hash, original_source, file_type, section, location, level,
+                                   tag_confidence, tag_status, tag_model, tagged)
+                                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, true)""",
+                                (path, start + n, row["content"], vector, content_hash, source_hash, original,
+                                 file_type, row["section"], row["location"], row["level"], check["confidence"],
+                                 check["status"], check["model"]))
+        fixed += 1
+    return fixed
+
+
+def catch_up(conn):
+    """Fill in whatever a rate limit left out: missing/unverified tags first, then missing summaries.
+    Runs automatically after every ingest and app upload."""
+    # Only missing tags: unverified ones were already retried once at ingest, and retrying them on
+    # every run would spend the daily quota on chunks that keep failing (use --retag for those)
+    done, tried = retag(conn, include_unverified=False)
+    fixed = resummarize(conn) if SUMMARIES else 0
+    if tried or fixed:
+        print(f"Catch-up: {done} of {tried} tag(s) updated, {fixed} file summary(ies) added.")
+    return done, tried, fixed
+
+
+def retag(conn, batch=50, include_unverified=True):
     """Tag chunks stored untagged (e.g. Groq was at its limit) and retry unverified tags.
     Returns (number updated, number tried)."""
     from .tagging import tag_chunks
     with conn.cursor() as cur:
         cur.execute("""SELECT id, CASE WHEN section <> '' THEN section || E'\n' || content ELSE content END,
                               embedding::text, tag_confidence
-                       FROM documents WHERE (tagged IS NOT TRUE OR tag_status = 'unverified')
-                         AND COALESCE(level, 'chunk') = 'chunk' ORDER BY id""")
+                       FROM documents WHERE (tagged IS NOT TRUE OR (%s AND tag_status = 'unverified'))
+                         AND COALESCE(level, 'chunk') = 'chunk' ORDER BY id""", (include_unverified,))
         rows = cur.fetchall()
     done = 0
     for start in range(0, len(rows), batch):
@@ -410,6 +464,9 @@ def main():
             ensure_schema(conn)
             done, total = retag(conn)
         print(f"Updated {done} of {total} untagged/unverified chunk(s).")
+        if SUMMARIES:
+            with db.get_connection() as conn:
+                print(f"Added summaries for {resummarize(conn)} file(s).")
         return
 
     files_to_ingest = collect_files(args.paths or [DEFAULT_FOLDER])
@@ -433,6 +490,12 @@ def main():
 
     print(f"Done: {counts['ingested']} ingested, {counts['skipped']} unchanged, "
           f"{counts['duplicate']} duplicates, {len(failed)} failed.")
+    if TAGGING:
+        try:
+            with db.get_connection() as conn:
+                catch_up(conn)
+        except Exception as e:  # noqa: BLE001 - catch-up is best effort; it runs again next time
+            print(f"  warning: catch-up skipped ({type(e).__name__}: {e})", file=sys.stderr)
     if failed:
         sys.exit(1)
 

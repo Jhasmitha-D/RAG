@@ -294,6 +294,11 @@ if uploaded_files:
                     with db.get_connection() as conn:
                         import ingest
                         outcome = ingest.ingest_file(md_path, conn)
+                        # Fill in tags/summaries a rate limit left out (here or in earlier uploads)
+                        try:
+                            ingest.catch_up(conn)
+                        except Exception:
+                            pass  # best effort; the next upload or ingest tries again
 
                     if outcome == "skipped":
                         st.success(f"✅ Already ingested (unchanged): {uploaded_file.name}")
