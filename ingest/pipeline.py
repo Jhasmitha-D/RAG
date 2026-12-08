@@ -245,7 +245,9 @@ def ingest_file(file_path, conn, force=False):
     if TAGGING:
         from .tagging import tag_chunks
         try:
-            tags = tag_chunks([p["content"] for p in pieces], embeddings)
+            # The heading path carries the subject (e.g. a slide title), so the tagger and checker need it
+            tags = tag_chunks([f"{p['section']}\n{p['content']}" if p["section"] else p["content"] for p in pieces],
+                              embeddings)
         except Exception as e:  # noqa: BLE001 - tags are optional: store untagged, --retag later
             print(f"  warning: tagging skipped ({type(e).__name__}: {e}); run --retag later", file=sys.stderr)
     original = meta.get("source", file_path)
@@ -292,20 +294,24 @@ def collect_files(paths):
     return sorted({os.path.normpath(f).replace(os.sep, "/") for f in files})
 
 def retag(conn, batch=50):
-    """Tag chunks stored untagged (e.g. Groq was at its limit). Returns the number tagged."""
+    """Tag chunks stored untagged (e.g. Groq was at its limit) and retry unverified tags.
+    Returns (number updated, number tried)."""
     from .tagging import tag_chunks
     with conn.cursor() as cur:
-        cur.execute("SELECT id, content, embedding::text FROM documents WHERE tagged IS NOT TRUE ORDER BY id")
+        cur.execute("""SELECT id, CASE WHEN section <> '' THEN section || E'\n' || content ELSE content END,
+                              embedding::text, tag_confidence
+                       FROM documents WHERE tagged IS NOT TRUE OR tag_status = 'unverified' ORDER BY id""")
         rows = cur.fetchall()
     done = 0
     for start in range(0, len(rows), batch):
         part = rows[start:start + batch]
-        vectors = [[float(x) for x in v.strip("[]").split(",")] for _, _, v in part]
-        tags = tag_chunks([c for _, c, _ in part], vectors)
+        vectors = [[float(x) for x in v.strip("[]").split(",")] for _, _, v, _ in part]
+        tags = tag_chunks([c for _, c, _, _ in part], vectors)
         with conn.transaction():
             with conn.cursor() as cur:
-                for (row_id, _, _), tag in zip(part, tags):
-                    if tag:
+                for (row_id, _, _, old_conf), tag in zip(part, tags):
+                    # keep the old tag unless the new one is verified or scores higher
+                    if tag and (tag["status"] == "verified" or old_conf is None or tag["confidence"] > old_conf):
                         cur.execute("""UPDATE documents SET tag=%s, tag_keywords=%s, tag_confidence=%s,
                                        tag_status=%s, tag_model=%s, tagged=%s WHERE id=%s""",
                                     (*_tag_values(tag), row_id))
@@ -321,7 +327,7 @@ def main():
     parser.add_argument("--reset-all", action="store_true", help="delete ALL stored chunks (no ingest)")
     parser.add_argument("--provider", choices=["api", "local"], help="tags: api = Groq first (default), local = LM Studio first")
     parser.add_argument("--no-tags", action="store_true", help="skip tagging (faster; run --retag later)")
-    parser.add_argument("--retag", action="store_true", help="tag chunks that were stored untagged (no ingest)")
+    parser.add_argument("--retag", action="store_true", help="tag untagged chunks and retry unverified tags (no ingest)")
     args = parser.parse_args()
 
     global TAGGING
@@ -345,7 +351,7 @@ def main():
         with db.get_connection() as conn:
             ensure_schema(conn)
             done, total = retag(conn)
-        print(f"Tagged {done} of {total} untagged chunk(s).")
+        print(f"Updated {done} of {total} untagged/unverified chunk(s).")
         return
 
     files_to_ingest = collect_files(args.paths or [DEFAULT_FOLDER])
