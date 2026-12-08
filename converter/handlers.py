@@ -21,7 +21,13 @@ GROQ_BASE_URL = "https://api.groq.com/openai/v1"
 GROQ_WHISPER_MODEL = os.getenv("GROQ_WHISPER_MODEL", "whisper-large-v3-turbo")
 WHISPER_LOCAL_MODEL = os.getenv("WHISPER_LOCAL_MODEL", "small")
 VISION_MODEL = os.getenv("VISION_MODEL", "")  # LM Studio id of the vision model; empty = skip LM Studio
-VISION_PROVIDER = os.getenv("VISION_PROVIDER", "local")  # local = LM Studio first; api = OpenRouter first
+# Which vision source goes first: local = LM Studio (laptop), selfhosted = own llama.cpp server (VM),
+# api = OpenRouter free models. The others follow as fallbacks, then OCR only.
+VISION_PROVIDER = os.getenv("VISION_PROVIDER", "local")
+VISION_SELFHOSTED_URL = os.getenv("VISION_SELFHOSTED_URL", "")      # e.g. http://127.0.0.1:8080/v1
+VISION_SELFHOSTED_MODEL = os.getenv("VISION_SELFHOSTED_MODEL", "")  # empty = first model the server lists
+VISION_SELFHOSTED_KEY = os.getenv("VISION_SELFHOSTED_KEY", "none")  # only if the server was started with --api-key
+VISION_TIMEOUT_SECONDS = int(os.getenv("VISION_TIMEOUT_SECONDS", "300"))  # CPU-only servers are slow
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 # Preferred models, tried first; every other free vision model OpenRouter offers right now is tried after them
 OPENROUTER_VISION_MODELS = [m.strip() for m in os.getenv(
@@ -151,13 +157,39 @@ def _openrouter_models():
     return OPENROUTER_VISION_MODELS + [m for m in _discovered if m not in OPENROUTER_VISION_MODELS]
 
 
+_selfhosted_model = None
+
+
+def _selfhosted():
+    """The own llama.cpp (or any OpenAI-compatible) vision server, if configured."""
+    global _selfhosted_model
+    if not VISION_SELFHOSTED_URL or "selfhosted" in _disabled_vision:
+        return []
+    if _selfhosted_model is None:
+        _selfhosted_model = VISION_SELFHOSTED_MODEL
+        if not _selfhosted_model:  # ask the server which model it has loaded
+            try:
+                from openai import OpenAI
+                client = OpenAI(base_url=VISION_SELFHOSTED_URL, api_key=VISION_SELFHOSTED_KEY, max_retries=0, timeout=10)
+                _selfhosted_model = client.models.list().data[0].id
+            except Exception as e:  # noqa: BLE001 - server down: skip it for this run
+                _disabled_vision.add("selfhosted")
+                _warn(f"self-hosted vision server unavailable ({type(e).__name__}); trying the next option")
+                return []
+    return [("selfhosted", VISION_SELFHOSTED_URL, VISION_SELFHOSTED_KEY, _selfhosted_model)]
+
+
 def _vision_providers():
-    """Ordered (name, base_url, api_key, model) to try: LM Studio and/or OpenRouter models."""
+    """Ordered (name, base_url, api_key, model) to try, depending on VISION_PROVIDER."""
     import config
     local = [("lmstudio", config.LM_STUDIO_BASE_URL, "lm-studio", VISION_MODEL)] if VISION_MODEL else []
     key = os.getenv("OPENROUTER_API_KEY")
     online = [("openrouter", OPENROUTER_BASE_URL, key, m) for m in _openrouter_models()] if key else []
-    order = online + local if VISION_PROVIDER == "api" else local + online
+    own = _selfhosted()
+    order = {
+        "selfhosted": own + online + local,
+        "api": online + own + local,
+    }.get(VISION_PROVIDER, local + own + online)
     return [p for p in order if p[0] not in _disabled_vision and p[3] not in _disabled_vision]
 
 
@@ -192,7 +224,7 @@ def _caption(image_bytes, path):
                 break
             attempts += 1
         try:
-            client = OpenAI(base_url=base_url, api_key=key, max_retries=0, timeout=180)  # retries handled below
+            client = OpenAI(base_url=base_url, api_key=key, max_retries=0, timeout=VISION_TIMEOUT_SECONDS)  # retries below
             # Reasoning models spend tokens "thinking" first: give them room, and ask for low effort
             reasoning = bool(re.search(r"reason|think|nemotron", model))
             request = dict(model=model, temperature=0, max_tokens=1500 if reasoning else 300,
