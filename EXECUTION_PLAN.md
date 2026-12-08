@@ -57,11 +57,12 @@ From the current state of this repo to a hosted app. Tick each box as you go.
 - [x] Replace `sources.py` with a folder argument: `python -m ingest [files/folders]` (default `data/`, recursive; later changed to `data/markdown/`, the converter's output). Removed `sources.py` and the app's write to it; one failed file no longer stops the batch.
 
 **Local start/stop scripts (follow-up, added 2026-12-08)**
-- [ ] `start.bat` / `start.sh`: activate `.venv` first (today they run the system Python, which lacks the project's packages).
-- [ ] Startup checks, as warnings: `.env` exists, `GROQ_API_KEY` set, `ffmpeg` on PATH, optional `OPENROUTER_API_KEY`.
-- [ ] LM Studio check: no longer asks for the embedding model (embeddings run in Python); says LM Studio is needed for chat answers (until Phase 7) and as the vision / tag fallback.
-- [ ] `stop.bat`: fix `if !errorlevel! eq 0` -> `equ`; ignore stale process IDs from an old `.rag_pids`.
-- [ ] Mirror the changes in `start.sh` / `stop.sh`.
+- [x] `start.bat` / `start.sh`: activate `.venv` first and run everything with the venv's Python (stops with setup instructions if `.venv` is missing).
+- [x] Startup checks, as warnings: `.env` exists, `GROQ_API_KEY` set, `ffmpeg` on PATH, optional `OPENROUTER_API_KEY`. PostgreSQL service name can be overridden with `PG_SERVICE`.
+- [x] LM Studio check: a warning instead of a hard stop; no longer asks for the embedding model; says it's needed for chat answers (until Phase 7) and as the vision / tag fallback.
+- [x] `stop.bat`: fixed the `eq` bug; `.rag_pids` now stores "PID program" and a PID is only stopped if it still belongs to that program (no closing unrelated processes); stops child processes too.
+- [x] Mirrored in `start.sh` / `stop.sh` (also tries `brew services` on macOS). Shell scripts syntax-checked; batch files need a run on Windows.
+- [ ] Laptop check: run `start.bat` (normal window, then as Administrator if PostgreSQL is stopped) and `stop.bat`; confirm the app opens and closes.
 
 ## Phase 2: Check laptop hardware
 

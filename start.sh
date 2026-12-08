@@ -1,72 +1,72 @@
 #!/usr/bin/env bash
+cd "$(dirname "$0")"
 
 echo "==================================================="
-echo "Starting Simple RAG System"
+echo "Starting the RAG app"
 echo "==================================================="
 
-# 1. Verify/Start PostgreSQL Service
-echo "Checking PostgreSQL status..."
+# 0. Python environment: always use the project's venv
+if [ ! -x ".venv/bin/python" ]; then
+    echo "[ERROR] .venv not found. Create it first: python3 -m venv .venv && .venv/bin/pip install -r requirements.txt"
+    exit 1
+fi
+# shellcheck disable=SC1091
+source .venv/bin/activate
+PY="$(pwd)/.venv/bin/python"
+echo "Using Python from .venv"
+
+# 1. Configuration checks (warnings only)
+if [ ! -f .env ]; then
+    echo "[WARNING] .env is missing. Copy .env.example to .env and fill in your settings."
+else
+    grep -q '^GROQ_API_KEY=.' .env || echo "[WARNING] GROQ_API_KEY is empty in .env: tags, summaries and transcription will use local models only."
+    grep -q '^OPENROUTER_API_KEY=.' .env || echo "[INFO] OPENROUTER_API_KEY not set: no online fallback for image descriptions."
+fi
+command -v ffmpeg >/dev/null 2>&1 || echo "[WARNING] ffmpeg not found on PATH: audio and video files can't be converted."
+
+# 2. PostgreSQL
+echo "Checking PostgreSQL..."
 if ! pg_isready >/dev/null 2>&1; then
-    echo "PostgreSQL is not responding. Attempting to start service..."
+    echo "PostgreSQL is not responding. Starting it..."
     if command -v systemctl >/dev/null 2>&1; then
         sudo systemctl start postgresql
     elif command -v service >/dev/null 2>&1; then
         sudo service postgresql start
+    elif command -v brew >/dev/null 2>&1; then
+        brew services start postgresql
     else
-        echo "[ERROR] Could not determine service manager to start PostgreSQL. Please start it manually."
+        echo "[ERROR] Could not start PostgreSQL automatically. Please start it manually."
         exit 1
     fi
-    
-    # Wait a bit for PG to wake up
     sleep 3
-    if ! pg_isready >/dev/null 2>&1; then
-        echo "[ERROR] PostgreSQL failed to start."
-        exit 1
-    fi
-    echo "PostgreSQL started successfully."
-else
-    echo "PostgreSQL is already running."
+    pg_isready >/dev/null 2>&1 || { echo "[ERROR] PostgreSQL failed to start."; exit 1; }
 fi
+echo "PostgreSQL is running."
 
-# 2. Verify LM Studio Local Server
-echo "Checking LM Studio server..."
+# 3. LM Studio (chat answers until Phase 7; vision / tag fallback)
+: > .rag_pids
 HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:1234/v1/models || true)
-
 if [ "$HTTP_CODE" != "200" ]; then
-    echo "LM Studio server is not responding on http://localhost:1234/v1"
-    
     if command -v lms >/dev/null 2>&1; then
-        echo "Attempting to start LM Studio local server via CLI..."
-        lms server start &
-        LMS_PID=$!
-        echo $LMS_PID > .rag_pids
-        echo "LM Studio server started (PID $LMS_PID). Waiting 5 seconds for initialization..."
+        echo "LM Studio server is not running. Starting it..."
+        lms server start >/dev/null 2>&1 &
+        echo "$! lms" >> .rag_pids
         sleep 5
     else
-        echo "[ERROR] LM Studio CLI (lms) not found."
-        echo "Please open LM Studio manually, enable the local server at http://localhost:1234, and load your embedding and chat models."
-        exit 1
+        echo "[WARNING] LM Studio is not running and its CLI (lms) was not found."
+        echo "          Chat answers need it until Phase 7: open LM Studio, start the local server and load the chat model."
     fi
 else
-    echo "LM Studio server is running and reachable."
+    echo "LM Studio is running. (Embeddings no longer need it.)"
 fi
 
-# 3 & 4. Initialize Database and Schemas
-echo "Setting up database and running idempotent schema setup..."
-python3 db.py
-if [ $? -ne 0 ]; then
-    echo "[ERROR] Failed to initialize PostgreSQL database/schemas."
-    exit 1
-fi
+# 4. Database and tables
+echo "Setting up the database..."
+"$PY" db.py || { echo "[ERROR] Database setup failed. Check the DB settings."; exit 1; }
 
-echo "Database schema is up to date."
-
-# 5. Launch Streamlit UI
-echo "Starting Streamlit UI..."
-python3 -m streamlit run app.py &
-STREAMLIT_PID=$!
-echo $STREAMLIT_PID >> .rag_pids
-echo "UI launch triggered. It should open in your default browser."
-
-echo "Startup completed successfully."
+# 5. App
+echo "Starting the Streamlit app..."
+"$PY" -m streamlit run app.py &
+echo "$! python" >> .rag_pids
+echo "The app should open in your browser. Run ./stop.sh to close it."
 exit 0
