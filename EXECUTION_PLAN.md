@@ -67,6 +67,7 @@ From the current state of this repo to a hosted app. Tick each box as you go.
   - Answers: `openai/gpt-oss-20b` (primary) → `openai/gpt-oss-120b` → `qwen/qwen3.8-27b` (fallbacks on HTTP 429). Each: 30 req/min, 1K req/day, 8K tokens/min, 200K tokens/day; limits are per model, so about 600K tokens/day in total (roughly 300 questions/day at ~2K tokens each). Use `reasoning_effort="low"` on gpt-oss to save tokens.
   - Transcription: `whisper-large-v3-turbo`: 20 req/min, 2K req/day, 7.2K audio-seconds/hour (2 h), 28.8K/day (8 h).
   - Tagging via API: batch about 10 chunks per request to stay under 1K requests/day.
+- [ ] Online vision: create a free OpenRouter account and API key; store it as `OPENROUTER_API_KEY` in `.env`; record the free-model daily request limit for `qwen/qwen2.5-vl-3b-instruct:free`.
 
 ## Phase 3: Multimodal converter (`converter/`)
 
@@ -90,6 +91,7 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
 - [ ] Install ffmpeg: `winget install Gyan.FFmpeg`, reopen the terminal, check `ffmpeg -version`.
 - [x] Vision model: Moondream2 (ggml-org GGUF) failed in LM Studio ("Failed to tokenize prompt", non-standard chat template) and was deleted. Using **Qwen2.5-VL-3B-Instruct (Q8)**, which works in chat.
 - [ ] Put the Qwen2.5-VL model id in `.env` as `VISION_MODEL`.
+- [ ] Online vision provider: `VISION_PROVIDER=api|local`. `api` = OpenRouter `qwen/qwen2.5-vl-3b-instruct:free` (same model as local, so descriptions stay consistent). Fallback chain: OpenRouter -> LM Studio -> OCR only. Used for images and silent-video frames.
 - [ ] Laptop test: `python -m converter samples` -> check `data/markdown/`; then add an audio and a video sample and re-run.
 - [x] Converter skips a file when its Markdown already exists in `data/markdown/` with the same source hash (read from the front matter; manifest file removed). `--force` reconverts.
 - [x] Ingest skips a file when the database already holds that exact version (new `content_hash` column); changed files are replaced. `--force` re-ingests.
@@ -173,6 +175,7 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
   - [ ] Cloudflare Tunnel (no open ports needed), **or**
   - [ ] Caddy reverse proxy with a domain; open ports 80/443 in both the OCI security list and the VM firewall (`iptables`).
 - [ ] Copy `.env` to the VM (never commit it): Supabase URL, Groq key, access key.
+- [ ] Add `OPENROUTER_API_KEY` and `VISION_PROVIDER=api` to the VM's `.env` (no LM Studio in the cloud).
 
 ## Phase 12: Deploy
 
