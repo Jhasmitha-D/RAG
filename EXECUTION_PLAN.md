@@ -160,8 +160,8 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
   - `--resummarize [files/folders]` regenerates existing summaries (all files, or the ones given), e.g. after a prompt change; built from stored chunks and tags, about one Groq request per file.
   - No duplicate summaries: a per-file database lock (advisory lock) lets only one process write a file at a time (ingest, catch-up, re-summarise), the catch-up re-checks inside the lock, and a unique index allows at most one file summary per file.
 - [ ] VM: the background worker runs the same catch-up every 15 minutes (for daily limits), and the UI shows "tags pending" / "summary pending" until then (Phase 8 states).
-- [ ] Laptop test 3: `python -m ingest` (catch-up should add pondweed's summary on its own), then ask "Summarise the Calvin cycle slides" in the app. **Then Phase 4 is done.**
-- [ ] Upload to Supabase in one transaction per file (delete old rows for that source first, as now).
+- [x] Laptop test 3: test copy removed (the original `photosynthesis_notes.md` is ingested again), catch-up added the missing pondweed summary, and "Summarise the Calvin cycle slides" answered from the summaries. **Phase 4 done** (2026-12-09).
+- [x] One transaction per file (old rows for that source deleted first, under a per-file lock); applies unchanged once the database is Supabase (Phase 5).
 
 ## Phase 5: Database (Supabase)
 
