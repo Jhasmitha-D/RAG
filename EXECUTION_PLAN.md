@@ -185,7 +185,9 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
 - [ ] Confirm the Phase 12 uptime check (which queries the database through `/health`) keeps the project from pausing.
 - [x] Supabase connection: Supabase's own docs say to use the **Session pooler** connection string; the direct connection is only for IPv6 environments or with the paid IPv4 add-on. Laptop and Oracle VM (both IPv4) use the Session pooler string (`...pooler.supabase.com:5432`) as `DATABASE_URL`.
 - [x] Decided not to use Supabase's GitHub integration / branching (2026-12-09): it needs its own `supabase/` migrations managed by the Supabase CLI, which would duplicate our `migrations/` + `python db.py` history; preview branches are for teams. Revisit if the project gets collaborators.
-- [ ] Test: run ingest from the laptop on `samples/` against Supabase.
+- [x] Test: ingest from the laptop into Supabase: all 10 files, 0 failed; per-minute Groq limits waited out (no fallback models needed).
+- [x] Fix from that run: sub/superscript digits (CO₂, x²) are treated as normal digits in the fact rules (the pondweed summary was flagged for "CO").
+- [ ] Re-check pondweed: `python -m ingest --retag` and `python -m ingest --resummarize data/markdown/pondweed_experiment.xlsx.md`; then test the app against Supabase (two questions) and note how the latency feels.
 
 ## Phase 6: Retrieval (`retrieval/`)
 

@@ -195,6 +195,9 @@ def _keep_keywords(keywords, text):
 _NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
 _WORD = re.compile(r"[A-Za-z][A-Za-z0-9\-]*")
 _HYPHENS = dict.fromkeys(map(ord, "\u2010\u2011\u2012\u2013\u2014"), "-")
+# Models write CO\u2082 / x\u00b2 where sources have CO2 / x2: treat sub- and superscript digits as digits
+_HYPHENS.update({ord(c): str(i) for i, c in enumerate("\u2080\u2081\u2082\u2083\u2084\u2085\u2086\u2087\u2088\u2089")})
+_HYPHENS.update({ord(c): str(i) for i, c in enumerate("\u2070\u00b9\u00b2\u00b3\u2074\u2075\u2076\u2077\u2078\u2079")})
 
 
 def _norm(text):
