@@ -199,7 +199,7 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
 
 ## Phase 7: Agentic and explainable answering (`agents/`, `explain/`)
 
-- [ ] Latency: create the OpenAI client once and reuse it (not one per question).
+- [ ] Latency: create each provider's client once and reuse it (Groq, OpenRouter, LM Studio, self-hosted), so HTTP connections stay open (keep-alive) instead of a new secure connection per call; used by answers, tagging, summaries and vision alike.
 - [ ] Provider adapter: one OpenAI-compatible client for Groq, OpenRouter, LM Studio and the self-hosted server (base URL + key + model from `.env`: `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY`); provider quirks handled in one place.
 - [ ] Model registry (`models` table): provider, model id, capabilities (vision, JSON output, reasoning setting, context length, max output), cost tier (free/paid), allowed roles. Requests adapt to the model's capabilities (e.g. skip JSON mode or `reasoning_effort` where unsupported).
 - [ ] Test call before a model is enabled; on runtime errors fall back to the default model.
@@ -225,6 +225,11 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
 
 ## Phase 8: API and UI
 
+**Persistent backend (decided 2026-12-09)**
+- [ ] The FastAPI backend is the always-running service: at start-up it loads the embedding model and reranker once (warm-up embedding, so the first question doesn't wait), opens the database pool, and creates the shared provider clients; they stay open for every question, upload and job.
+- [ ] The background worker runs ingest / tagging / vision jobs with its models already loaded.
+- [ ] `python -m ingest` and `python -m converter` can hand work to the running service (`--via-api`) instead of loading models themselves; they still run standalone when the service is down.
+- [ ] Not using MCP for this: MCP connects AI assistants to tools; it doesn't keep the app's own connections or models warm.
 - [ ] FastAPI endpoints: `POST /query`, `GET /sources` (names, types and counts only), `GET /health`, `POST /upload`. **No endpoint serves original files**; the `data/` folder is never exposed by the web server.
 - [ ] Start scripts also start the FastAPI backend (and the background worker) and stop them in `stop.bat` / `stop.sh`.
 - [ ] Per-user limits, one rule set (admin-editable): questions per day (e.g. 100) and per minute (e.g. 5), uploads per day; signed-in users only (Google sign-in below replaces the earlier access-key idea).
@@ -311,6 +316,7 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
 - [ ] RAGAS: faithfulness, answer relevancy, context recall.
 - [ ] Hand-check 50 random tags; record the accuracy, and how often the tag checks were right (wrongly rejected / wrongly passed).
 - [ ] Hand-check 30 answers against the judge's verdicts; record how often the judge was right.
+- [ ] Timing log per question: database, query embedding, search, rerank, answer, judge (milliseconds per stage, written to the log and shown to admins), so latency fixes target the real bottleneck.
 - [ ] Latency: average and p95 per stage.
 - [ ] Ablation table: baseline → + heading chunks → + tags → + summaries → + hybrid/rerank → + answer rules → + cross-model judge.
 - [ ] Save results to `eval/results.md`.
