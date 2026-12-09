@@ -250,6 +250,17 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
 - [ ] Settings that need re-ingest (chunk size, embedding model) show that warning next to Save before confirming.
 - [ ] New colour palette: one accessible palette for light and dark (WCAG AA contrast for text and controls), set in `.streamlit/config.toml` (theme) plus a small CSS file for what the theme can't reach; consistent colours for info / success / warning / error states and for confidence levels. Use the frontend-design guidance when building it.
 
+**Answers keep generating when you switch chats (decided 2026-12-09)**
+- [ ] Today's cause: Streamlit re-runs the page on every click, which stops a running answer. So answers move out of the page.
+- [ ] `POST /query` starts an **answer job** in the FastAPI backend (background task) and returns a job id at once; the job runs search, answer, judge and saves the result to the chat, whatever the page does.
+- [ ] Streaming: the job writes tokens / progress (searching, writing, checking) to the job record; the chat view shows them live by polling `GET /jobs/<id>` inside an `st.fragment` (or a server-sent-events stream), so only the chat area refreshes.
+- [ ] Switching chats, opening Settings or refreshing the page never cancels a job. Coming back to the chat shows the answer in progress or finished.
+- [ ] Chat list shows a small "answering..." indicator on chats with a running job, and a dot on chats that got a new answer while you were elsewhere.
+- [ ] A **Stop** button cancels the job on purpose; the partial answer is kept and marked "stopped".
+- [ ] Limits: at most 2 running answer jobs per user (admin-editable); a third waits in the queue with its position shown.
+- [ ] Jobs survive an app restart only as "interrupted" (shown with a Retry button); finished answers are always in the database.
+- [ ] Test: ask a long question, switch to another chat and back, open Settings, refresh the page: the answer must arrive complete in the right chat.
+
 **UI states and messages (every loading, system and error state)**
 - [ ] Message rules: one style per kind (info / success / warning / error); plain words saying what happened **and what to do next**; technical details in a collapsible "Details" box for admins only; never show secrets, keys or stack traces to users; each error gets a short reference ID that is also written to the server log; a **Retry** button wherever retrying can help.
 - [ ] Loading rules: spinner for waits under ~3 s, progress bar with step text for longer jobs; buttons disabled while their action runs (no double submits); long jobs keep running if the page is refreshed and show their status on return.
@@ -257,7 +268,7 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
 - [ ] Sign-in states: signed out / signing in / sign-in cancelled / sign-in failed / email not on the allow-list / session expired (sign in again) / signed in as user / signed in as admin / admin-only page opened by a user (403).
 - [ ] Upload states, per file: file type not allowed / file too large / empty file / unchanged, already ingested / saving / converting with type-specific progress (PDF page x of n, OCR running, transcribing via Groq, switched to local Whisper, video frame x of n) / no text found / no audio track / password-protected or corrupt file / ffmpeg missing / transcription failed / vision unavailable, OCR only, description pending / ingesting: embedding chunk x of n / ingested (n chunks) / failed with reason / daily upload limit reached / server disk full / cancelled.
 - [ ] Background job states: queued (position) / running / description added / failed (retry) / waiting for a vision model.
-- [ ] Question states: empty question / question too long / no documents ingested yet / no files selected in the filter / searching / reranking / writing the answer (streaming) / checking the answer / done / no relevant sources found / low-confidence answer (shown with warning) / answer from cache / switched to a fallback model (name shown) / all answer models at their daily limit (reset time shown) / model error or timeout / connection lost mid-answer (partial answer kept, retry) / per-user question limit reached.
+- [ ] Question states: queued (position) / running in another chat / stopped by you / interrupted by a restart (retry) / empty question / question too long / no documents ingested yet / no files selected in the filter / searching / reranking / writing the answer (streaming) / checking the answer / done / no relevant sources found / low-confidence answer (shown with warning) / answer from cache / switched to a fallback model (name shown) / all answer models at their daily limit (reset time shown) / model error or timeout / connection lost mid-answer (partial answer kept, retry) / per-user question limit reached.
 - [ ] Own-key (BYOK) states: key saved / key invalid / key expired or revoked / out of credits (402) / model not available on this key / test call failed.
 - [ ] Chat session states: loading history / history failed to load / message failed to save / chat limit reached / message limit reached in this chat / delete chat confirm / chat deleted.
 - [ ] Reset states: nothing selected / confirm needed / resetting / done (chunks and Markdown files removed) / failed.
