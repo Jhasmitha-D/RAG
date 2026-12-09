@@ -238,6 +238,18 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
 - [ ] Latency: cache the session and ingested-file lists; refresh only after an upload, delete or new chat.
 - [ ] Latency: put the chat area in `st.fragment` so chat interactions don't re-run the whole page.
 
+**Layout, settings modal and colours (decided 2026-12-09)**
+- [ ] Sidebar holds only the **chat list** (new chat, past chats). Everything else moves into **Settings**.
+- [ ] **Settings button** at the bottom of the sidebar, directly above the **Sign out** button.
+- [ ] Settings opens as a **centred modal** (`st.dialog`, large width) over the app, with a scrollable body and a fixed footer.
+- [ ] Settings are **grouped** into short sections (tabs or collapsible groups), shown by role:
+  - All users: **Answers** (answer model from the allowed list, answer length, number of sources), **Search scope** (which files/types to search), **Documents** (upload, status of my uploads, delete my files), **Appearance** (light/dark), **Account** (signed-in email, my own API key).
+  - Admins also: **Models and providers** (default models, allowed models, Groq/OpenRouter/self-hosted status), **Ingest** (chunk size, tagging and vision providers), **Data** (reset files or everything), **Users and admins** (admin list, allow-list, quotas), **System** (database and service status, usage).
+- [ ] **Save button** in the modal footer: changes to important settings (models, scope, chunking, providers, quotas, admins, resets) only take effect after **Save**; **Cancel** discards them. Appearance can apply instantly.
+- [ ] Unsaved-changes guard: a dot on the Save button when something changed, and a "Discard changes?" confirmation when closing with unsaved edits.
+- [ ] Settings that need re-ingest (chunk size, embedding model) show that warning next to Save before confirming.
+- [ ] New colour palette: one accessible palette for light and dark (WCAG AA contrast for text and controls), set in `.streamlit/config.toml` (theme) plus a small CSS file for what the theme can't reach; consistent colours for info / success / warning / error states and for confidence levels. Use the frontend-design guidance when building it.
+
 **UI states and messages (every loading, system and error state)**
 - [ ] Message rules: one style per kind (info / success / warning / error); plain words saying what happened **and what to do next**; technical details in a collapsible "Details" box for admins only; never show secrets, keys or stack traces to users; each error gets a short reference ID that is also written to the server log; a **Retry** button wherever retrying can help.
 - [ ] Loading rules: spinner for waits under ~3 s, progress bar with step text for longer jobs; buttons disabled while their action runs (no double submits); long jobs keep running if the page is refreshed and show their status on return.
