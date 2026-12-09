@@ -165,7 +165,8 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
 
 ## Phase 5: Database (Supabase)
 
-- [ ] Create a Supabase project; copy the connection string into `.env`.
+- [x] Create a Supabase project: `RAG`, free plan, Nano compute, region **Southeast Asia (Singapore), `ap-southeast-1`** (2026-12-09).
+- [ ] Copy the **Session pooler** connection string into `.env` as `DATABASE_URL` (password filled in; URL-encode special characters).
 - [ ] `create extension if not exists vector;`
 - [ ] `documents` columns: `id, source_path, original_name, file_type, level, location, chunk_index, content, tag, tag_confidence, tagged, caption_pending, content_hash, uploaded_by, created_at, embedding vector(768), tsv tsvector`.
 - [ ] Other tables: `chat_sessions` (exists), `users`, `admins`, `settings`, `models` (registry), `jobs` (background queue), `usage` (per-user quotas), `answer_cache` (semantic cache).
@@ -320,7 +321,7 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
 
 ## Phase 11: Oracle VM setup
 
-- [ ] Create an Oracle Cloud account; create an Ampere A1 instance (2 OCPU, 12 GB, Ubuntu). If no capacity, try another availability domain or later.
+- [ ] Create an Oracle Cloud account with home region **Singapore** (same region as the Supabase database, so the several database calls per question stay fast; free resources are tied to the home region); create an Ampere A1 instance (2 OCPU, 12 GB, Ubuntu). If no capacity, try another availability domain or later.
 - [ ] Save the SSH key; `ssh ubuntu@<ip>`.
 - [ ] Install Docker + Compose plugin.
 - [ ] Choose HTTPS access:
