@@ -176,7 +176,8 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
 - [x] Latency: `localhost` is replaced with `127.0.0.1` automatically when connecting (avoids the Windows IPv6 lookup delay; no `.env` change needed).
 - [x] Latency: one shared connection pool (`psycopg-pool`, `db.connection()`) for the app and search instead of a new connection per query; scripts and one-line checks still use `db.get_connection()`. Pool is reset when DB settings change in the app.
 - [x] `DATABASE_URL` in `.env` (e.g. Supabase) takes priority over the `DB_` fields; prepared statements are off so it also works through Supabase's transaction-mode pooler.
-- [ ] Laptop: `pip install psycopg-pool` (pin the version), `python db.py status`, then start the app and check it still answers.
+- [x] Laptop: installed and pinned `psycopg-pool==3.3.4`.
+- [ ] Laptop: `python db.py status` shows the 3 migrations applied, and the app still answers through the pool.
 - [ ] Check the free tier's storage limit and inactivity pause rules; note them in the README.
 - [ ] Check Supabase's connection options: the direct database address may be IPv6-only on the free plan; the Oracle VM uses IPv4, so use the connection-pooler address if needed (verify in the Supabase dashboard).
 - [ ] Test: run ingest from the laptop on `samples/` against Supabase.
