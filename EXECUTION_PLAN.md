@@ -166,8 +166,9 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
 ## Phase 5: Database (Supabase)
 
 - [x] Create a Supabase project: `RAG`, free plan, Nano compute, region **Southeast Asia (Singapore), `ap-southeast-1`** (2026-12-09).
-- [ ] Copy the **Session pooler** connection string into `.env` as `DATABASE_URL` (password filled in; URL-encode special characters).
-- [ ] `create extension if not exists vector;`
+- [x] Copy the **Session pooler** connection string into `.env` as `DATABASE_URL` (Connect -> Direct -> Session pooler, type URI).
+- [x] `python db.py` on Supabase: all 3 migrations applied (pgvector created by migration 001). Times in `schema_migrations` are UTC.
+- [x] `create extension if not exists vector;` (in migration 001).
 - [ ] `documents` columns: `id, source_path, original_name, file_type, level, location, chunk_index, content, tag, tag_confidence, tagged, caption_pending, content_hash, uploaded_by, created_at, embedding vector(768), tsv tsvector`.
 - [ ] Other tables: `chat_sessions` (exists), `users`, `admins`, `settings`, `models` (registry), `jobs` (background queue), `usage` (per-user quotas), `answer_cache` (semantic cache).
 - [x] Schema migrations as numbered SQL files in `migrations/` (`001_documents`, `002_chat_sessions`, `003_one_file_summary`), each applied once and recorded in `schema_migrations`; `python db.py` applies new ones (also run by `start.bat` and ingest), `python db.py status` lists them. They replace the scattered add-column code in `db.py` and ingest, and are safe on the existing database. (Folder is `migrations/`, not `db/migrations/`, since a `db/` folder would clash with `db.py`.)
@@ -179,7 +180,9 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
 - [x] `DATABASE_URL` in `.env` (e.g. Supabase) takes priority over the `DB_` fields; prepared statements are off so it also works through Supabase's transaction-mode pooler.
 - [x] Laptop: installed and pinned `psycopg-pool==3.3.4`.
 - [ ] Laptop: `python db.py status` shows the 3 migrations applied, and the app still answers through the pool.
-- [ ] Check the free tier's storage limit and inactivity pause rules; note them in the README.
+- [x] Free-plan limits (checked 2026-12-09): 500 MB database per project, shared CPU, 500 MB RAM, 5 GB egress, 1 GB file storage, 2 active projects; **paused after 1 week of low activity** (warning email about a week before); **no automatic backups**. 500 MB fits very roughly 80-100k chunks with their vectors and index (estimate).
+- [ ] Note these limits in the README.
+- [ ] Confirm the Phase 12 uptime check (which queries the database through `/health`) keeps the project from pausing.
 - [x] Supabase connection: Supabase's own docs say to use the **Session pooler** connection string; the direct connection is only for IPv6 environments or with the paid IPv4 add-on. Laptop and Oracle VM (both IPv4) use the Session pooler string (`...pooler.supabase.com:5432`) as `DATABASE_URL`.
 - [x] Decided not to use Supabase's GitHub integration / branching (2026-12-09): it needs its own `supabase/` migrations managed by the Supabase CLI, which would duplicate our `migrations/` + `python db.py` history; preview branches are for teams. Revisit if the project gets collaborators.
 - [ ] Test: run ingest from the laptop on `samples/` against Supabase.
