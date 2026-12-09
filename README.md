@@ -59,6 +59,24 @@ Modify the configuration files to fit your environment:
 
 ---
 
+## Database (local PostgreSQL or Supabase)
+
+- **Local:** the `DB_` settings in `.env`; `python db.py` creates the database and applies the migrations in `migrations/`.
+- **Supabase:** set `DATABASE_URL` in `.env` to the **Session pooler** connection string (Connect -> Direct -> Session pooler, type URI). The session pooler works over IPv4; the direct connection needs IPv6 or a paid add-on. `DATABASE_URL` takes priority over the `DB_` fields.
+- `python db.py status` shows which database is in use and which migrations are applied.
+
+**Supabase free-plan limits** (checked December 2026):
+
+| Limit | Free plan |
+|---|---|
+| Database size | 500 MB per project (very roughly 80-100k chunks with vectors and index) |
+| File storage | 1 GB |
+| Egress | 5 GB per month |
+| Compute | Shared CPU, 500 MB RAM (Nano) |
+| Projects | 2 active |
+| Inactivity | Paused after 1 week of low database activity (warning email about a week before) |
+| Backups | Not included: take your own with `pg_dump` |
+
 ## Usage
 
 ### 1. Start Services and Initialize DB

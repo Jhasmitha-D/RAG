@@ -181,14 +181,14 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
 - [x] Laptop: installed and pinned `psycopg-pool==3.3.4`.
 - [ ] Laptop: `python db.py status` shows the 3 migrations applied, and the app still answers through the pool.
 - [x] Free-plan limits (checked 2026-12-09): 500 MB database per project, shared CPU, 500 MB RAM, 5 GB egress, 1 GB file storage, 2 active projects; **paused after 1 week of low activity** (warning email about a week before); **no automatic backups**. 500 MB fits very roughly 80-100k chunks with their vectors and index (estimate).
-- [ ] Note these limits in the README.
-- [ ] Confirm the Phase 12 uptime check (which queries the database through `/health`) keeps the project from pausing.
+- [x] Note these limits in the README (new "Database" section, with the Session pooler setup).
 - [x] Supabase connection: Supabase's own docs say to use the **Session pooler** connection string; the direct connection is only for IPv6 environments or with the paid IPv4 add-on. Laptop and Oracle VM (both IPv4) use the Session pooler string (`...pooler.supabase.com:5432`) as `DATABASE_URL`.
 - [x] Decided not to use Supabase's GitHub integration / branching (2026-12-09): it needs its own `supabase/` migrations managed by the Supabase CLI, which would duplicate our `migrations/` + `python db.py` history; preview branches are for teams. Revisit if the project gets collaborators.
 - [x] Test: ingest from the laptop into Supabase: all 10 files, 0 failed; per-minute Groq limits waited out (no fallback models needed).
 - [x] Fix from that run: sub/superscript digits (CO₂, x²) are treated as normal digits in the fact rules (the pondweed summary was flagged for "CO").
 - [x] Re-check pondweed (`--retag`, `--resummarize`): Supabase now holds 84 chunks + 9 file + 1 section summaries, **all verified**.
-- [ ] Test the app against Supabase (two questions) and note how the latency feels.
+- [x] Test the app against Supabase: both answers correct (ATP question from Slide 3; "Summarise the Calvin cycle slides" from the file summary). Slowest step: answer generation by the local 3B model (fixed in Phase 7 by answering with Groq; measured in Phase 9).
+- [x] Migrations also applied on the local database (`python db.py status` without `DATABASE_URL`). **Phase 5 done** (2026-12-09).
 
 ## Phase 6: Retrieval (`retrieval/`)
 
@@ -206,7 +206,7 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
 - [ ] Test call before a model is enabled; on runtime errors fall back to the default model.
 - [ ] Daily model check: list each provider's models; mark retired ones (404) unavailable and tell the admin, as happened with OpenRouter's free Qwen2.5-VL.
 - [ ] One call with a fixed system prompt, structured JSON output `{answer_sentences: [{text, chunk_ids}]}`, `temperature=0`; output budget from the model registry (about 400 tokens of answer, more for reasoning models like gpt-oss, with `reasoning_effort="low"`; empty replies fall back to the next model).
-- [ ] Answer checks, rules (every answer, free): every number, name and term in an answer sentence must occur in the excerpts it cites; every sentence must cite at least one excerpt; cited excerpt ids must exist.
+- [ ] Answer checks, rules (every answer, free): every number (including numbers written as words, e.g. "eighteen" = 18, seen in a summary on 2026-12-09), name and term in an answer sentence must occur in the excerpts it cites; every sentence must cite at least one excerpt; cited excerpt ids must exist.
 - [ ] Answer checks, judge (every answer): a **different model family on Groq** from the one that wrote the answer (e.g. `qwen/qwen3.8-27b` judges `gpt-oss`, `gpt-oss-120b` judges Qwen) gets the answer sentences + cited excerpts and returns, per sentence, supported / partly / not supported with a short reason (JSON). One extra request per answer. If the judge is unavailable, the answer is shown with "not checked".
 - [ ] The small NLI model is not used for answers (it was weaker than the models it checked; see Phase 4).
 - [ ] If any sentence fails the rules or the judge: retry once with more context and the judge's reasons; then drop unsupported sentences or show the answer as "low confidence" with them marked.
@@ -389,6 +389,7 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
 - [ ] Check Google sign-in end to end on the HTTPS address (redirect URL, admin detection).
 - [ ] Logging: structured JSON logs with the error reference IDs; Docker log rotation (`max-size`, `max-file`).
 - [ ] Uptime check on `/health` (a free external monitor) with an email alert.
+- [ ] Confirm the uptime check (which queries the database through `/health`) keeps the Supabase project from pausing (no pause warning email after a week).
 
 ## Phase 13: Ongoing use
 
