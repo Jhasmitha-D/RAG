@@ -131,9 +131,6 @@ def file_hash(path):
     return h.hexdigest()
 
 
-SCHEMA_COLUMNS = ("content_hash TEXT", "original_source TEXT", "file_type TEXT", "section TEXT", "location TEXT",
-                  "level TEXT DEFAULT 'chunk'", "tag TEXT", "tag_keywords TEXT", "tag_confidence REAL",
-                  "tag_status TEXT", "tag_model TEXT", "tagged BOOLEAN DEFAULT false", "source_hash TEXT")
 TAGGING = True  # set False by --no-tags
 SUMMARIES = True  # set False by --no-summaries
 
@@ -141,29 +138,12 @@ _schema_checked = False
 
 
 def ensure_schema(conn):
-    """Add the content_hash column used to skip unchanged files (safe to run repeatedly)."""
+    """Bring the schema up to date (migrations/, applied once each) and fill in older rows' fingerprints."""
     global _schema_checked
     if not _schema_checked:
-        with conn.cursor() as cur:
-            for column in SCHEMA_COLUMNS:
-                cur.execute(f"ALTER TABLE documents ADD COLUMN IF NOT EXISTS {column}")
-        conn.commit()
-        _unique_summary_index(conn)
+        db.migrate(verbose=False)
         _backfill_source_hash(conn)
         _schema_checked = True
-
-
-def _unique_summary_index(conn):
-    """Database rule: at most one file summary per file, so no code path can store two."""
-    try:
-        with conn.cursor() as cur:
-            cur.execute("""CREATE UNIQUE INDEX IF NOT EXISTS documents_one_file_summary
-                           ON documents (source_path) WHERE level = 'file'""")
-        conn.commit()
-    except Exception as e:  # noqa: BLE001 - existing duplicates: report, keep working
-        conn.rollback()
-        print(f"  warning: could not add the one-summary-per-file rule ({type(e).__name__}); "
-              "run python -m ingest --resummarize to rebuild summaries", file=sys.stderr)
 
 
 def _backfill_source_hash(conn):

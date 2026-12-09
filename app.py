@@ -29,7 +29,7 @@ os.makedirs(DATA_DIR, exist_ok=True)
 def get_ingested_files():
     """Retrieve distinct ingested document paths from PostgreSQL."""
     try:
-        with db.get_connection() as conn:
+        with db.connection() as conn:
             with conn.cursor() as cur:
                 cur.execute("SELECT DISTINCT source_path FROM documents ORDER BY source_path;")
                 return [row[0] for row in cur.fetchall()]
@@ -39,7 +39,7 @@ def get_ingested_files():
 def get_all_sessions():
     """Retrieve all unique session IDs from the PostgreSQL database."""
     try:
-        with db.get_connection() as conn:
+        with db.connection() as conn:
             with conn.cursor() as cur:
                 cur.execute("SELECT DISTINCT session_id FROM chat_sessions ORDER BY session_id;")
                 sessions = [row[0] for row in cur.fetchall()]
@@ -52,7 +52,7 @@ def get_all_sessions():
 def get_session_messages(session_id):
     """Fetch history for a session ordered by turn index and creation date."""
     try:
-        with db.get_connection() as conn:
+        with db.connection() as conn:
             with conn.cursor() as cur:
                 cur.execute("""
                     SELECT role, content FROM chat_sessions 
@@ -66,7 +66,7 @@ def get_session_messages(session_id):
 def save_message_to_db(session_id, role, content):
     """Save a message, enforcing the rolling window limit of 50 turns (100 messages)."""
     try:
-        with db.get_connection() as conn:
+        with db.connection() as conn:
             with conn.cursor() as cur:
                 # 1. Count existing messages
                 cur.execute("SELECT COUNT(*) FROM chat_sessions WHERE session_id = %s;", (session_id,))
@@ -100,7 +100,7 @@ def save_message_to_db(session_id, role, content):
 def delete_session(session_id):
     """Remove all message history associated with a session ID."""
     try:
-        with db.get_connection() as conn:
+        with db.connection() as conn:
             with conn.cursor() as cur:
                 cur.execute("DELETE FROM chat_sessions WHERE session_id = %s;", (session_id,))
     except Exception as e:
@@ -113,14 +113,7 @@ def run_diagnostics():
     
     # 1. Check PostgreSQL connection
     try:
-        conn = psycopg.connect(
-            host=config.DB_HOST,
-            port=config.DB_PORT,
-            user=config.DB_USER,
-            password=config.DB_PASSWORD,
-            dbname=config.DB_NAME,
-            connect_timeout=2
-        )
+        conn = psycopg.connect(**db.connect_kwargs(connect_timeout=2))
         # Check if table exists
         with conn.cursor() as cur:
             cur.execute("""
@@ -291,7 +284,7 @@ if uploaded_files:
                     md_path = converter.convert_and_save(save_path, root=DATA_DIR)
 
                     st.info(f"⚡ Ingesting and embedding '{uploaded_file.name}'...")
-                    with db.get_connection() as conn:
+                    with db.connection() as conn:
                         import ingest
                         outcome = ingest.ingest_file(md_path, conn)
                         # Fill in tags/summaries a rate limit left out (here or in earlier uploads)
@@ -345,7 +338,7 @@ with st.sidebar.expander("🗑️ Reset data"):
                               disabled=diag_status["db"] != "OK")
     if st.button("Reset selected", disabled=not to_reset):
         import ingest
-        with db.get_connection() as conn:
+        with db.connection() as conn:
             chunks = ingest.delete_rows(conn, to_reset)
         files = converter.remove_outputs(to_reset)
         st.session_state.reset_message = f"Reset {len(to_reset)} file(s): {chunks} chunks, {len(files)} Markdown file(s) removed."
@@ -353,7 +346,7 @@ with st.sidebar.expander("🗑️ Reset data"):
     confirm_all = st.checkbox("I want to remove all ingested data", disabled=diag_status["db"] != "OK")
     if st.button("Reset all data", type="primary", disabled=not confirm_all):
         import ingest
-        with db.get_connection() as conn:
+        with db.connection() as conn:
             chunks = ingest.delete_rows(conn, None)
         files = converter.remove_outputs(None)
         st.session_state.reset_message = f"Reset everything: {chunks} chunks, {len(files)} Markdown file(s) removed."
@@ -416,6 +409,7 @@ with st.sidebar.expander("⚙️ System Configuration"):
             )
             
             config.save_settings(updated_settings)
+            db.reset_pool()  # reconnect with the new database settings
             config.reload_config()
             
             st.success("Settings saved successfully!")
@@ -425,6 +419,7 @@ with st.sidebar.expander("⚙️ System Configuration"):
 
     if st.button("Reset to System Defaults", use_container_width=True):
         config.save_settings(config.DEFAULT_CONFIG)
+        db.reset_pool()
         config.reload_config()
         st.success("Reset settings to system defaults.")
         st.rerun()

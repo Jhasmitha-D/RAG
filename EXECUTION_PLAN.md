@@ -169,11 +169,14 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
 - [ ] `create extension if not exists vector;`
 - [ ] `documents` columns: `id, source_path, original_name, file_type, level, location, chunk_index, content, tag, tag_confidence, tagged, caption_pending, content_hash, uploaded_by, created_at, embedding vector(768), tsv tsvector`.
 - [ ] Other tables: `chat_sessions` (exists), `users`, `admins`, `settings`, `models` (registry), `jobs` (background queue), `usage` (per-user quotas), `answer_cache` (semantic cache).
-- [ ] Schema migrations kept as numbered SQL files (`db/migrations/`), applied by one command on laptop and VM.
+- [x] Schema migrations as numbered SQL files in `migrations/` (`001_documents`, `002_chat_sessions`, `003_one_file_summary`), each applied once and recorded in `schema_migrations`; `python db.py` applies new ones (also run by `start.bat` and ingest), `python db.py status` lists them. They replace the scattered add-column code in `db.py` and ingest, and are safe on the existing database. (Folder is `migrations/`, not `db/migrations/`, since a `db/` folder would clash with `db.py`.)
+- [ ] Later migrations add `original_name`, `caption_pending`, `uploaded_by`, `tsv` and the other tables as their phases need them.
 - [ ] Move existing local data to Supabase (or re-ingest `samples/` there).
 - [ ] Indexes: HNSW on `embedding` (cosine), GIN on `tsv`.
-- [ ] Latency: local `.env` uses `DB_HOST=127.0.0.1`, not `localhost` (avoids the Windows IPv6 lookup delay on every connection).
-- [ ] Latency: one shared connection pool (`psycopg-pool`, created once with `st.cache_resource` / at API start-up) instead of a new connection per query.
+- [x] Latency: `localhost` is replaced with `127.0.0.1` automatically when connecting (avoids the Windows IPv6 lookup delay; no `.env` change needed).
+- [x] Latency: one shared connection pool (`psycopg-pool`, `db.connection()`) for the app and search instead of a new connection per query; scripts and one-line checks still use `db.get_connection()`. Pool is reset when DB settings change in the app.
+- [x] `DATABASE_URL` in `.env` (e.g. Supabase) takes priority over the `DB_` fields; prepared statements are off so it also works through Supabase's transaction-mode pooler.
+- [ ] Laptop: `pip install psycopg-pool` (pin the version), `python db.py status`, then start the app and check it still answers.
 - [ ] Check the free tier's storage limit and inactivity pause rules; note them in the README.
 - [ ] Check Supabase's connection options: the direct database address may be IPv6-only on the free plan; the Oracle VM uses IPv4, so use the connection-pooler address if needed (verify in the Supabase dashboard).
 - [ ] Test: run ingest from the laptop on `samples/` against Supabase.

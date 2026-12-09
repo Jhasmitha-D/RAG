@@ -103,7 +103,16 @@ python query.py "How many ATP does one glucose cost in the Calvin cycle?"
 ```
 Questions with "summarise", "overview" or "main points" search the summaries; others search the chunks.
 
-## 6. Checks
+## 6. Database
+
+| Command | What it does |
+|---|---|
+| `python db.py` | Create the local database if needed and apply new migrations (also run by `start.bat` and ingest) |
+| `python db.py status` | Show which database is used and which migrations are applied |
+
+Local PostgreSQL uses the `DB_` settings; set `DATABASE_URL` in `.env` to use a hosted database (Supabase) instead.
+
+## 7. Checks
 
 | Check | Command |
 |---|---|
@@ -115,7 +124,7 @@ Questions with "summarise", "overview" or "main points" search the summaries; ot
 
 In Command Prompt, avoid `<` and `>` inside `python -c "..."` (it treats them as redirection).
 
-## 7. Git
+## 8. Git
 
 ```bat
 git status

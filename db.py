@@ -1,124 +1,162 @@
+"""Database connections and schema migrations.
+
+Connection: DATABASE_URL in .env (e.g. Supabase) if set, otherwise DB_HOST/DB_PORT/DB_USER/DB_PASSWORD/DB_NAME.
+Schema: numbered SQL files in migrations/, applied once each and recorded in schema_migrations.
+    python db.py            create the database if needed (local only) and apply new migrations
+    python db.py status     show which migrations are applied
+"""
+import glob
+import os
+import sys
+from contextlib import contextmanager
+
 import psycopg
 from psycopg import sql
-import sys
-import time
+
 import config
 
-def get_system_connection():
-    """Establish a connection to the default postgres database (to perform admin tasks like creating the rag db)."""
-    return psycopg.connect(
-        host=config.DB_HOST,
-        port=config.DB_PORT,
-        user=config.DB_USER,
-        password=config.DB_PASSWORD,
-        dbname="postgres",  # Default system DB
-        autocommit=True     # Required for CREATE DATABASE
-    )
+MIGRATIONS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "migrations")
 
-def get_connection():
-    """Establish a connection to the configured RAG database."""
-    return psycopg.connect(
-        host=config.DB_HOST,
-        port=config.DB_PORT,
-        user=config.DB_USER,
-        password=config.DB_PASSWORD,
-        dbname=config.DB_NAME
-    )
+
+# ---------- connections ----------
+
+def _database_url():
+    return os.getenv("DATABASE_URL", "").strip()
+
+
+def _host():
+    # "localhost" makes Windows try IPv6 first, adding a delay to every connection
+    return "127.0.0.1" if config.DB_HOST == "localhost" else config.DB_HOST
+
+
+def connect_kwargs(dbname=None, **extra):
+    """Arguments for psycopg.connect / the pool. prepare_threshold=None keeps it working through
+    Supabase's transaction-mode pooler, which doesn't support prepared statements."""
+    base = {"prepare_threshold": None, **extra}
+    url = _database_url()
+    if url:
+        return {"conninfo": url, **base}
+    return {"host": _host(), "port": config.DB_PORT, "user": config.DB_USER, "password": config.DB_PASSWORD,
+            "dbname": dbname or config.DB_NAME, **base}
+
+
+def get_connection(**extra):
+    """A new connection (scripts, ingest, one-line checks). Close it, or use it in a `with` block."""
+    return psycopg.connect(**connect_kwargs(**extra))
+
+
+_pool = None
+
+
+def _get_pool():
+    global _pool
+    if _pool is None:
+        from psycopg_pool import ConnectionPool
+        kwargs = connect_kwargs()
+        conninfo = kwargs.pop("conninfo", "")
+        _pool = ConnectionPool(conninfo, kwargs=kwargs, min_size=1, max_size=int(os.getenv("DB_POOL_SIZE", "4")),
+                               timeout=10, open=True, check=ConnectionPool.check_connection,
+                               name="rag")
+    return _pool
+
+
+@contextmanager
+def connection():
+    """A pooled connection for the app: `with db.connection() as conn:`. Reuses open connections
+    instead of opening a new one per query. Falls back to a plain connection if psycopg-pool is missing."""
+    try:
+        pool = _get_pool()
+    except ImportError:
+        with get_connection() as conn:
+            yield conn
+        return
+    with pool.connection() as conn:
+        yield conn
+
+
+def reset_pool():
+    """Close pooled connections (after the database settings change in the app)."""
+    global _pool
+    if _pool is not None:
+        _pool.close()
+        _pool = None
+
+
+# ---------- database + migrations ----------
 
 def create_database_if_not_exists():
-    """Verify and create the RAG database if it does not exist."""
+    """Local PostgreSQL only: create the RAG database. Hosted databases (DATABASE_URL) already exist."""
+    if _database_url():
+        return
     try:
-        with get_system_connection() as conn:
-            with conn.cursor() as cur:
-                cur.execute("SELECT 1 FROM pg_database WHERE datname = %s", (config.DB_NAME,))
-                exists = cur.fetchone()
-                if not exists:
-                    print(f"Database '{config.DB_NAME}' does not exist. Creating...")
-                    # DB names must be sanitized safely if dynamic, but since it is from config we use SQL composition
-                    cur.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(config.DB_NAME)))
-                    print(f"Database '{config.DB_NAME}' created successfully.")
-                else:
-                    print(f"Database '{config.DB_NAME}' already exists.")
+        with psycopg.connect(**connect_kwargs(dbname="postgres", autocommit=True)) as conn:
+            if not conn.execute("SELECT 1 FROM pg_database WHERE datname = %s", (config.DB_NAME,)).fetchone():
+                conn.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(config.DB_NAME)))
+                print(f"Database '{config.DB_NAME}' created.")
     except psycopg.Error as e:
         print(f"Database connection/creation error: {e}", file=sys.stderr)
         sys.exit(1)
 
+
+def _migration_files():
+    return sorted(glob.glob(os.path.join(MIGRATIONS_DIR, "[0-9][0-9][0-9]_*.sql")))
+
+
+def migrate(verbose=True):
+    """Apply migrations that haven't run yet, each in its own transaction. Returns the names applied."""
+    applied_now = []
+    with get_connection() as conn:
+        conn.execute("""CREATE TABLE IF NOT EXISTS schema_migrations (
+                            version TEXT PRIMARY KEY,
+                            applied_at TIMESTAMPTZ DEFAULT now())""")
+        conn.commit()
+        done = {r[0] for r in conn.execute("SELECT version FROM schema_migrations").fetchall()}
+        for path in _migration_files():
+            version = os.path.basename(path)
+            if version in done:
+                continue
+            with open(path, encoding="utf-8") as f:
+                script = f.read().replace("{EMBEDDING_DIM}", str(int(config.EMBEDDING_DIM)))
+            try:
+                with conn.transaction():
+                    conn.execute(script)
+                    conn.execute("INSERT INTO schema_migrations (version) VALUES (%s)", (version,))
+            except psycopg.Error as e:
+                print(f"Migration {version} failed: {e}", file=sys.stderr)
+                raise
+            applied_now.append(version)
+            if verbose:
+                print(f"Applied migration {version}")
+    if verbose and not applied_now:
+        print("Database schema is up to date.")
+    return applied_now
+
+
+def status():
+    with get_connection() as conn:
+        conn.execute("CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY, "
+                     "applied_at TIMESTAMPTZ DEFAULT now())")
+        done = dict(conn.execute("SELECT version, applied_at FROM schema_migrations").fetchall())
+    target = "DATABASE_URL" if _database_url() else f"{_host()}:{config.DB_PORT}/{config.DB_NAME}"
+    print(f"Database: {target}")
+    for path in _migration_files():
+        v = os.path.basename(path)
+        print(f"  {'applied ' + done[v].strftime('%Y-%m-%d %H:%M') if v in done else 'PENDING'}  {v}")
+
+
 def init_db():
-    """Initialize extension, tables, and indexes in the RAG database."""
+    """Create the database if needed (local) and bring the schema up to date."""
     print("Initializing database schema...")
+    create_database_if_not_exists()
     try:
-        # Create database if it doesn't exist
-        create_database_if_not_exists()
-        
-        # Connect to the target DB to create extensions and tables
-        with get_connection() as conn:
-            conn.autocommit = True
-            with conn.cursor() as cur:
-                # 1. Create pgvector extension
-                try:
-                    cur.execute("CREATE EXTENSION IF NOT EXISTS vector;")
-                    print("Extension 'vector' initialized.")
-                except psycopg.Error as ext_err:
-                    print("Error: Failed to create extension 'vector'. Ensure pgvector is installed in your PostgreSQL instance.", file=sys.stderr)
-                    print(ext_err, file=sys.stderr)
-                    sys.exit(1)
-
-                # 2. Create documents table
-                create_table_query = f"""
-                CREATE TABLE IF NOT EXISTS documents (
-                    id SERIAL PRIMARY KEY,
-                    source_path TEXT NOT NULL,
-                    chunk_index INT NOT NULL,
-                    content TEXT NOT NULL,
-                    embedding vector({config.EMBEDDING_DIM}) NOT NULL,
-                    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
-                );
-                """
-                cur.execute(create_table_query)
-                for column in ("content_hash TEXT", "original_source TEXT", "file_type TEXT", "section TEXT",
-                               "location TEXT", "level TEXT DEFAULT 'chunk'", "tag TEXT", "tag_keywords TEXT",
-                               "tag_confidence REAL", "tag_status TEXT", "tag_model TEXT",
-                               "tagged BOOLEAN DEFAULT false", "source_hash TEXT"):
-                    cur.execute(f"ALTER TABLE documents ADD COLUMN IF NOT EXISTS {column};")
-                print("Table 'documents' verified/created.")
-
-                # Create chat_sessions table
-                create_sessions_table_query = """
-                CREATE TABLE IF NOT EXISTS chat_sessions (
-                    id SERIAL PRIMARY KEY,
-                    session_id TEXT NOT NULL,
-                    turn_index INT NOT NULL,
-                    role TEXT NOT NULL,
-                    content TEXT NOT NULL,
-                    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
-                );
-                """
-                cur.execute(create_sessions_table_query)
-                print("Table 'chat_sessions' verified/created.")
-
-                # 3. Create index (HNSW index for cosine distance)
-                # We compose the index name to include dimension for safety
-                index_name = "documents_embedding_hnsw_idx"
-                # Check if index already exists
-                cur.execute("""
-                    SELECT 1 FROM pg_class c 
-                    JOIN pg_namespace n ON n.oid = c.relnamespace 
-                    WHERE c.relname = %s
-                """, (index_name,))
-                if not cur.fetchone():
-                    print("Creating HNSW index on 'embedding' column...")
-                    create_index_query = f"""
-                    CREATE INDEX {index_name} 
-                    ON documents USING hnsw (embedding vector_cosine_ops);
-                    """
-                    cur.execute(create_index_query)
-                    print("HNSW index created successfully.")
-                else:
-                    print("HNSW index already exists.")
-
+        migrate()
     except psycopg.Error as e:
         print(f"Failed to initialize database schema: {e}", file=sys.stderr)
         sys.exit(1)
 
+
 if __name__ == "__main__":
-    init_db()
+    if len(sys.argv) > 1 and sys.argv[1] == "status":
+        status()
+    else:
+        init_db()

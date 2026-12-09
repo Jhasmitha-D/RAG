@@ -31,7 +31,7 @@ def search_documents(query_vector, source_paths=None, top_k=None, levels=("chunk
         top_k = config.TOP_K
         
     try:
-        with db.get_connection() as conn:
+        with db.connection() as conn:
             with conn.cursor() as cur:
                 if source_paths:
                     # Filter matching ANY of the selected source paths
