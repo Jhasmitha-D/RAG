@@ -179,7 +179,8 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
 - [x] Laptop: installed and pinned `psycopg-pool==3.3.4`.
 - [ ] Laptop: `python db.py status` shows the 3 migrations applied, and the app still answers through the pool.
 - [ ] Check the free tier's storage limit and inactivity pause rules; note them in the README.
-- [ ] Check Supabase's connection options: the direct database address may be IPv6-only on the free plan; the Oracle VM uses IPv4, so use the connection-pooler address if needed (verify in the Supabase dashboard).
+- [x] Supabase connection: Supabase's own docs say to use the **Session pooler** connection string; the direct connection is only for IPv6 environments or with the paid IPv4 add-on. Laptop and Oracle VM (both IPv4) use the Session pooler string (`...pooler.supabase.com:5432`) as `DATABASE_URL`.
+- [x] Decided not to use Supabase's GitHub integration / branching (2026-12-09): it needs its own `supabase/` migrations managed by the Supabase CLI, which would duplicate our `migrations/` + `python db.py` history; preview branches are for teams. Revisit if the project gets collaborators.
 - [ ] Test: run ingest from the laptop on `samples/` against Supabase.
 
 ## Phase 6: Retrieval (`retrieval/`)
