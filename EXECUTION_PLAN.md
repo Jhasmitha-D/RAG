@@ -273,6 +273,17 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
 - [ ] Jobs survive an app restart only as "interrupted" (shown with a Retry button); finished answers are always in the database.
 - [ ] Test: ask a long question, switch to another chat and back, open Settings, refresh the page: the answer must arrive complete in the right chat.
 
+**Free-tier limit warnings (decided 2026-12-09)**
+- [ ] A `usage` service tracks every limited service and shows its use on the Admin page (System group), with a **warning at 80%** and a **clear message at 100%** saying what happens next (fallback, pause, or wait until reset, with the reset time).
+- [ ] Groq: requests and tokens per minute and per day for each model, audio seconds per hour and day (Whisper). Read from Groq's `x-ratelimit-remaining-*` response headers on every call; at the limit, the fallback model in use is named in the message.
+- [ ] OpenRouter: free-model requests per day (50) and per minute (20), from its `/key` endpoint; at the limit, images fall back to the self-hosted model / OCR and show "description pending".
+- [ ] Supabase: database size against 500 MB (`pg_database_size`), file storage against 1 GB, egress against 5 GB/month (from the dashboard or counted by the app); **inactivity pause**: warn when there has been no database activity for 5 days (pause comes after 7).
+- [ ] Oracle VM: disk (boot volume), RAM (12 GB) and CPU load, from the VM itself; warn before uploads fill the disk.
+- [ ] Hugging Face: model downloads without a token can be rate-limited; warn on download failures and suggest setting `HF_TOKEN`.
+- [ ] Google sign-in: while the OAuth app is in "Testing" mode only listed test users can sign in (Google caps this); warn the admin when the list is near the cap or the app needs publishing.
+- [ ] Per-user quotas (questions and uploads per day): users see their own remaining count and a warning near the end; admins see everyone's.
+- [ ] Users only see warnings that affect them (e.g. "answers may be slower: backup model in use"); admins see the full numbers.
+
 **UI states and messages (every loading, system and error state)**
 - [ ] Message rules: one style per kind (info / success / warning / error); plain words saying what happened **and what to do next**; technical details in a collapsible "Details" box for admins only; never show secrets, keys or stack traces to users; each error gets a short reference ID that is also written to the server log; a **Retry** button wherever retrying can help.
 - [ ] Loading rules: spinner for waits under ~3 s, progress bar with step text for longer jobs; buttons disabled while their action runs (no double submits); long jobs keep running if the page is refreshed and show their status on return.
@@ -384,6 +395,7 @@ Run: `python -m converter [files/folders] [--out data/markdown] [--provider api|
 - [ ] Backups: weekly `pg_dump` of Supabase (the free plan has no point-in-time recovery) and of the VM's uploaded originals, kept off the VM.
 - [ ] Storage: watch VM disk (about 50 GB boot volume) and Supabase storage; alert at 80%.
 - [ ] Watch OpenRouter's free-model counter and the model check results.
+- [ ] Email alerts to the admin when any free-tier limit passes 80% (from the Phase 8 usage service) and when Supabase is close to pausing.
 - [ ] Update code: push to GitHub → on the VM run `git pull && docker compose up -d --build`.
 - [ ] Watch Groq usage on its Limits page.
 
